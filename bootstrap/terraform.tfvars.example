@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+github_org  = "your-github-user-or-org"
+github_repo = "aws-playground"
+alert_email = "you@example.com"

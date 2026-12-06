@@ -1,0 +1,13 @@
+# After the first `terraform apply` (which uses local state and creates the bucket):
+#   1. copy this file to backend.tf
+#   2. replace <STATE_BUCKET> with the `state_bucket` output
+#   3. run `terraform init -migrate-state`
+terraform {
+  backend "s3" {
+    bucket       = "<STATE_BUCKET>"
+    key          = "bootstrap/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
