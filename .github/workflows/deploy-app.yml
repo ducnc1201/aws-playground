@@ -5,7 +5,7 @@ name: deploy-app
 on:
   push:
     branches: [main]
-    paths: ["app/**", "k8s/**", ".github/workflows/deploy-app.yml"]
+    paths: ["labs/eks-oidc/app/**", "labs/eks-oidc/k8s/**", ".github/workflows/deploy-app.yml"]
   workflow_dispatch:
     inputs:
       deploy:
@@ -56,7 +56,7 @@ jobs:
                --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
             echo "Image ${GITHUB_SHA} already exists in ECR, skipping build and push."
           else
-            docker build -t "${{ steps.meta.outputs.image }}" app
+            docker build -t "${{ steps.meta.outputs.image }}" labs/eks-oidc/app
             docker push "${{ steps.meta.outputs.image }}"
           fi
 
@@ -101,6 +101,6 @@ jobs:
       - name: deploy
         run: |
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|; s|S3_BUCKET_PLACEHOLDER|aws-playground-lab-podid-${ACCOUNT_ID}|" k8s/app.yaml
-          kubectl apply -f k8s/app.yaml
+          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|; s|S3_BUCKET_PLACEHOLDER|aws-playground-lab-podid-${ACCOUNT_ID}|" labs/eks-oidc/k8s/app.yaml
+          kubectl apply -f labs/eks-oidc/k8s/app.yaml
           kubectl -n demo rollout status deployment/hello --timeout=180s

@@ -3,8 +3,8 @@ name: terraform-pr
 on:
   pull_request:
     paths:
-      - "bootstrap/**"
-      - "eks/**"
+      - "labs/eks-oidc/bootstrap/**"
+      - "labs/eks-oidc/eks/**"
       - ".github/workflows/terraform-pr.yml"
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
 
       - name: validate (no backend, no credentials needed)
         run: |
-          for d in bootstrap eks; do
+          for d in labs/eks-oidc/bootstrap labs/eks-oidc/eks; do
             terraform -chdir=$d init -backend=false -input=false
             terraform -chdir=$d validate
           done
@@ -38,7 +38,7 @@ jobs:
 
       - name: tflint
         run: |
-          for d in bootstrap eks; do
+          for d in labs/eks-oidc/bootstrap labs/eks-oidc/eks; do
             tflint --chdir=$d --init
             tflint --chdir=$d
           done
@@ -77,12 +77,12 @@ jobs:
           terraform_wrapper: false
 
       - name: init
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
 
       - name: plan
         id: plan
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: |
           set +e
           terraform plan -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt
@@ -94,7 +94,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            let plan = fs.readFileSync('eks/plan.txt', 'utf8');
+            let plan = fs.readFileSync('labs/eks-oidc/eks/plan.txt', 'utf8');
             if (plan.length > 60000) plan = plan.slice(0, 60000) + '\n... truncated ...';
             const code = '${{ steps.plan.outputs.exitcode }}';
             const status = code === '0' ? 'no changes' : code === '2' ? 'changes' : 'ERROR';

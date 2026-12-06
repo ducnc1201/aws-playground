@@ -1,6 +1,9 @@
 ﻿# Project instructions
 
-- This project uses Terraform (not CDK/CloudFormation) as its infrastructure-as-code tool. See PLAN.md. This takes precedence over the AWS rules below.
+- This project uses Terraform (not CDK/CloudFormation) as its infrastructure-as-code tool. See labs/eks-oidc/PLAN.md. This takes precedence over the AWS rules below.
+- Repo layout: each lab lives in its own directory under `labs/` (currently `labs/eks-oidc/`, with its own
+  README, PLAN, Terraform stacks, app and manifests). GitHub requires workflows in `.github/workflows/`, so those
+  stay at the root and point into the lab directory. Run Terraform from the lab's stack directories, not the root.
 - Cost matters: this is a cheap playground. Prefer the cheapest option and never leave billable resources running.
 - AWS CLI runs inside WSL Ubuntu with profile `aws-playground` (us-east-1). It is an IAM Identity Center (SSO) profile for the member account `aws-playground-lab` (575936991244), role `AdministratorAccess`. Refresh it with `aws sso login --profile aws-playground`.
 - The management account (636935738545) holds only Organizations, billing and Identity Center. Never create workload resources there. Its root login is the profile `mgmt-root`; do not use it for lab work.

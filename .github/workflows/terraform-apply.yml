@@ -44,7 +44,7 @@ jobs:
           terraform_wrapper: false
 
       - name: init
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
 
       - name: remove load balancers created by Kubernetes (destroy only)
@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: terraform ${{ inputs.action }}
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: |
           if [ "${{ inputs.action }}" = "destroy" ]; then
             terraform destroy -input=false -auto-approve

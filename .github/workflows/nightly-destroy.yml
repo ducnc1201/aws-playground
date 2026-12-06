@@ -43,12 +43,12 @@ jobs:
           terraform_wrapper: false
 
       - name: init
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
 
       - name: anything to destroy?
         id: state
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: |
           n=$(terraform state list | wc -l)
           echo "resources=$n" >> "$GITHUB_OUTPUT"
@@ -67,5 +67,5 @@ jobs:
 
       - name: terraform destroy
         if: steps.state.outputs.resources != '0'
-        working-directory: eks
+        working-directory: labs/eks-oidc/eks
         run: terraform destroy -input=false -auto-approve

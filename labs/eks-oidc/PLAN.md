@@ -137,21 +137,32 @@ Each phase ends with something working plus a "break it on purpose" exercise.
 ### Phase 8: Teardown drill
 - Destroy via workflow, verify nothing is left, confirm bill shows ~$0 the next day.
 
-## 7. Proposed repo layout
+## 7. Repo layout
+
+Each lab lives in its own directory under `labs/`. Workflows must stay in `.github/workflows/` (a GitHub
+requirement), so they sit at the repo root and point into the lab directory.
 
 ```
 aws-playground/
-├─ PLAN.md
-├─ bootstrap/              # permanent: state bucket, OIDC provider, IAM roles, ECR, budget
-├─ eks/                    # ephemeral: VPC, EKS, node group, access entries
-├─ k8s/                    # manifests / helm values for the demo app
-├─ app/                    # tiny demo service + Dockerfile
+├─ README.md                  # index of labs + shared account/profile setup
+├─ CLAUDE.md
+├─ .tflint.hcl                # shared lint config
+├─ labs/
+│  └─ eks-oidc/               # this lab
+│     ├─ README.md  PLAN.md
+│     ├─ bootstrap/           # permanent: state bucket, OIDC provider, IAM roles, ECR, budget
+│     ├─ eks/                 # ephemeral: VPC, EKS, node group, access entries
+│     ├─ k8s/                 # manifests / helm values for the demo app
+│     └─ app/                 # tiny demo service + Dockerfile
 └─ .github/workflows/
-   ├─ terraform-pr.yml     # fmt/validate/lint/scan/plan on PR
-   ├─ terraform-apply.yml  # apply/destroy, environment-gated, workflow_dispatch
-   ├─ deploy-app.yml       # build, push to ECR, deploy to EKS
-   └─ nightly-destroy.yml  # cron safety net
+   ├─ terraform-pr.yml        # fmt/validate/lint/scan/plan on PR
+   ├─ terraform-apply.yml     # apply/destroy, environment-gated, workflow_dispatch
+   ├─ deploy-app.yml          # build, push to ECR, deploy to EKS
+   └─ nightly-destroy.yml     # cron safety net
 ```
+
+The state keys (`bootstrap/terraform.tfstate`, `eks/terraform.tfstate`) are object names in the state bucket,
+not directory paths, so moving the lab did not change them.
 
 ## 8. Open decisions
 
