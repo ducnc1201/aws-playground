@@ -122,6 +122,20 @@ data "aws_iam_policy_document" "apply" {
     resources = ["arn:aws:iam::${local.account_id}:role/${var.project}-gha-*"]
   }
 
+  # EKS (node groups, etc.) checks that its service-linked role exists using the CALLER's
+  # permissions; without iam:GetRole it fails with "Failed to validate if SLR ... already
+  # exists due to missing permissions for 'iam:GetRole'".
+  # When the role does not exist yet, IAM authorizes against the path-less ARN
+  # (role/AWSServiceRole...), so both ARN forms are needed.
+  statement {
+    sid     = "ReadServiceLinkedRoles"
+    actions = ["iam:GetRole"]
+    resources = [
+      "arn:aws:iam::${local.account_id}:role/aws-service-role/*",
+      "arn:aws:iam::${local.account_id}:role/AWSServiceRole*",
+    ]
+  }
+
   statement {
     sid       = "ServiceLinkedRoles"
     actions   = ["iam:CreateServiceLinkedRole"]
