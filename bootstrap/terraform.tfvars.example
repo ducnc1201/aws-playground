@@ -2,3 +2,11 @@
 github_org  = "your-github-user-or-org"
 github_repo = "aws-playground"
 alert_email = "you@example.com"
+
+# Member account id; Terraform refuses to run against any other account.
+allowed_account_id = "123456789012"
+
+# Repos created after 2026-07-15 use immutable OIDC subjects. Get the value with:
+#   gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+# Leave out (null) for the classic "repo:OWNER/REPO" format.
+github_sub_prefix = "repo:OWNER@111/REPO@222"

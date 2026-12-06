@@ -13,6 +13,9 @@ terraform {
 provider "aws" {
   region = var.region
 
+  # Guard against applying to the wrong account (e.g. the management account).
+  allowed_account_ids = var.allowed_account_id == null ? null : [var.allowed_account_id]
+
   default_tags {
     tags = {
       project    = var.project

@@ -36,7 +36,12 @@ The SSO session lasts up to the permission set's session duration (8 h); run `aw
 ## 1. Bootstrap (once, local)
 ```bash
 cd bootstrap
-cp terraform.tfvars.example terraform.tfvars   # edit: github_org, github_repo, alert_email
+cp terraform.tfvars.example terraform.tfvars   # edit: github_org, github_repo, alert_email,
+                                               # allowed_account_id (member account), github_sub_prefix
+# github_sub_prefix: repos created after 2026-07-15 have IMMUTABLE OIDC subjects (owner/repo IDs in `sub`).
+# Wrong value => Actions fails with "Not authorized to perform sts:AssumeRoleWithWebIdentity".
+#   gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+export AWS_PROFILE=aws-playground              # check: aws sts get-caller-identity shows the MEMBER account
 terraform init && terraform apply
 cp backend.tf.example backend.tf               # put the state_bucket output in it
 terraform init -migrate-state

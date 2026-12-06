@@ -8,6 +8,12 @@ variable "project" {
   default = "aws-playground"
 }
 
+variable "allowed_account_id" {
+  description = "Safety guard: Terraform refuses to run against any other AWS account. null = no check."
+  type        = string
+  default     = null
+}
+
 variable "cluster_name" {
   type    = string
   default = "aws-playground-lab"

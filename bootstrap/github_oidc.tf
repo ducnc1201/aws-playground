@@ -6,15 +6,20 @@
 locals {
   repo = "${var.github_org}/${var.github_repo}"
 
-  # `sub` claim formats GitHub puts in the token:
-  #   pull_request job              -> repo:ORG/REPO:pull_request
-  #   job with `environment: X`     -> repo:ORG/REPO:environment:X
-  #   job on a branch (no env)      -> repo:ORG/REPO:ref:refs/heads/BRANCH
+  # Classic prefix is "repo:ORG/REPO"; repos created after 2026-07-15 get an immutable prefix
+  # "repo:ORG@<owner-id>/REPO@<repo-id>" (var.github_sub_prefix). A mismatch here shows up in
+  # Actions as "Not authorized to perform sts:AssumeRoleWithWebIdentity".
+  sub_prefix = coalesce(var.github_sub_prefix, "repo:${local.repo}")
+
+  # `sub` claim formats GitHub puts in the token (after the prefix):
+  #   pull_request job              -> <prefix>:pull_request
+  #   job with `environment: X`     -> <prefix>:environment:X
+  #   job on a branch (no env)      -> <prefix>:ref:refs/heads/BRANCH
   # Never use wildcards like repo:ORG/* - any repo in the org could then assume the role.
   trust_subjects = {
-    plan   = ["repo:${local.repo}:pull_request"]
-    apply  = ["repo:${local.repo}:environment:${var.github_environment}", "repo:${local.repo}:environment:${var.github_destroy_environment}"]
-    deploy = ["repo:${local.repo}:ref:refs/heads/main"]
+    plan   = ["${local.sub_prefix}:pull_request"]
+    apply  = ["${local.sub_prefix}:environment:${var.github_environment}", "${local.sub_prefix}:environment:${var.github_destroy_environment}"]
+    deploy = ["${local.sub_prefix}:ref:refs/heads/main"]
   }
 }
 
