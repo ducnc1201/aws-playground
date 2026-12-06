@@ -1,0 +1,19 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+plan.txt
+terraform.tfvars
+*.auto.tfvars
+backend.hcl
+bootstrap/backend.tf
+crash.log
+
+# Keep the lock file committed so provider versions are reproducible
+!.terraform.lock.hcl
+
+# Local
+.env
+*.pem

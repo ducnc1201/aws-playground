@@ -1,0 +1,109 @@
+name: terraform-pr
+
+on:
+  pull_request:
+    paths:
+      - "bootstrap/**"
+      - "eks/**"
+      - ".github/workflows/terraform-pr.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: terraform-pr-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+
+      - name: fmt
+        run: terraform fmt -check -recursive
+
+      - name: validate (no backend, no credentials needed)
+        run: |
+          for d in bootstrap eks; do
+            terraform -chdir=$d init -backend=false -input=false
+            terraform -chdir=$d validate
+          done
+
+      - uses: terraform-linters/setup-tflint@v4
+
+      - name: tflint
+        run: |
+          for d in bootstrap eks; do
+            tflint --chdir=$d --init
+            tflint --chdir=$d
+          done
+
+      - name: trivy config scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "0" # report-only for a lab; set to "1" to make findings block the PR
+
+  plan-eks:
+    # Fork PRs cannot get an OIDC token, so skip them.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    needs: static-checks
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write # lets the job request a GitHub OIDC token
+      contents: read
+      pull-requests: write
+    env:
+      TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+      TF_VAR_enable_pod_identity_demo: ${{ vars.ENABLE_POD_IDENTITY_DEMO || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: us-east-1
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+
+      - name: init
+        working-directory: eks
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: plan
+        id: plan
+        working-directory: eks
+        run: |
+          set +e
+          terraform plan -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt
+          echo "exitcode=$?" >> "$GITHUB_OUTPUT"
+          set -e
+
+      - name: comment plan on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let plan = fs.readFileSync('eks/plan.txt', 'utf8');
+            if (plan.length > 60000) plan = plan.slice(0, 60000) + '\n... truncated ...';
+            const code = '${{ steps.plan.outputs.exitcode }}';
+            const status = code === '0' ? 'no changes' : code === '2' ? 'changes' : 'ERROR';
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body: `### terraform plan (eks): ${status}\n<details><summary>Show plan</summary>\n\n\`\`\`\n${plan}\n\`\`\`\n</details>`,
+            });
+
+      - name: fail on plan error
+        if: steps.plan.outputs.exitcode == '1'
+        run: exit 1

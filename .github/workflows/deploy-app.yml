@@ -1,0 +1,68 @@
+name: deploy-app
+
+# push to main  -> build the image and push it to ECR (works even with no cluster)
+# manual run    -> also deploy to the cluster (it must be up: run terraform-apply first)
+on:
+  push:
+    branches: [main]
+    paths: ["app/**", "k8s/**", ".github/workflows/deploy-app.yml"]
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: "Deploy to EKS after pushing the image"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: us-east-1
+  CLUSTER_NAME: aws-playground-lab
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # No `environment:` here, so the OIDC sub is repo:ORG/REPO:ref:refs/heads/main,
+      # which is exactly what the gha-deploy role trusts.
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - id: meta
+        run: |
+          echo "image=${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: build and push
+        run: |
+          docker build -t "${{ steps.meta.outputs.image }}" app
+          docker push "${{ steps.meta.outputs.image }}"
+
+  deploy:
+    needs: build-push
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: deploy
+        run: |
+          aws eks update-kubeconfig --name "$CLUSTER_NAME"
+          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|" k8s/app.yaml
+          kubectl apply -f k8s/app.yaml
+          kubectl -n demo rollout status deployment/hello --timeout=180s

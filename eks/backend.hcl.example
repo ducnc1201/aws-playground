@@ -1,0 +1,2 @@
+# Copy to backend.hcl (git-ignored). Value comes from `terraform output state_bucket` in bootstrap/.
+bucket = "aws-playground-tfstate-<ACCOUNT_ID>"

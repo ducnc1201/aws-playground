@@ -1,0 +1,79 @@
+name: terraform-apply
+
+# Deliberately manual: merging to main must NOT create a $0.14/hr cluster.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "apply = create/update the cluster, destroy = tear it down"
+        type: choice
+        options: [apply, destroy]
+        default: apply
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-eks # never run two applies/destroys at once
+  cancel-in-progress: false
+
+env:
+  CLUSTER_NAME: aws-playground-lab
+  AWS_REGION: us-east-1
+  TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+  TF_VAR_enable_pod_identity_demo: ${{ vars.ENABLE_POD_IDENTITY_DEMO || 'false' }}
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    # Required reviewers on this GitHub Environment are the approval gate, and the
+    # environment name is part of the OIDC `sub` claim the AWS trust policy checks.
+    environment: lab
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+
+      - name: init
+        working-directory: eks
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: remove load balancers created by Kubernetes (destroy only)
+        if: inputs.action == 'destroy'
+        run: |
+          # ELBs/ENIs made by Service type=LoadBalancer or Ingress are unknown to Terraform
+          # and would block VPC deletion (and keep billing).
+          if aws eks describe-cluster --name "$CLUSTER_NAME" >/dev/null 2>&1; then
+            aws eks update-kubeconfig --name "$CLUSTER_NAME"
+            kubectl delete ingress --all -A --ignore-not-found --timeout=180s || true
+            kubectl get svc -A -o json \
+              | jq -r '.items[] | select(.spec.type=="LoadBalancer") | "\(.metadata.namespace) \(.metadata.name)"' \
+              | while read -r ns name; do kubectl delete svc -n "$ns" "$name" --timeout=180s || true; done
+            sleep 30
+          fi
+
+      - name: terraform ${{ inputs.action }}
+        working-directory: eks
+        run: |
+          if [ "${{ inputs.action }}" = "destroy" ]; then
+            terraform destroy -input=false -auto-approve
+          else
+            terraform apply -input=false -auto-approve
+          fi
+
+      - name: create app namespace (apply only)
+        if: inputs.action == 'apply'
+        run: |
+          # The apply role is cluster-admin; the deploy role is limited to this namespace.
+          aws eks update-kubeconfig --name "$CLUSTER_NAME"
+          kubectl create namespace demo --dry-run=client -o yaml | kubectl apply -f -
+          kubectl get nodes -o wide

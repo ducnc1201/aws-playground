@@ -1,0 +1,67 @@
+# The namespace is created by the terraform-apply workflow (the deploy role is namespace-scoped
+# and cannot create namespaces). IMAGE_PLACEHOLDER is replaced by deploy-app.yml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: s3-reader # bound to an IAM role by the Pod Identity association (phase 6)
+  namespace: demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: hello
+  namespace: demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: hello
+  template:
+    metadata:
+      labels:
+        app: hello
+    spec:
+      serviceAccountName: s3-reader
+      containers:
+        - name: hello
+          image: IMAGE_PLACEHOLDER
+          ports:
+            - containerPort: 8080
+          env:
+            - name: APP_VERSION
+              value: VERSION_PLACEHOLDER
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]
+---
+# ClusterIP on purpose: a LoadBalancer Service creates an ELB (~$0.02/hr + IPs).
+# Reach it with: kubectl -n demo port-forward svc/hello 8080:80
+apiVersion: v1
+kind: Service
+metadata:
+  name: hello
+  namespace: demo
+spec:
+  selector:
+    app: hello
+  ports:
+    - port: 80
+      targetPort: 8080

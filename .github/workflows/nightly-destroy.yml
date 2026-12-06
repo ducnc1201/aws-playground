@@ -1,0 +1,71 @@
+name: nightly-destroy
+
+# Safety net against the $100 "forgot to destroy" mistake.
+# Uses the reviewer-free `lab-destroy` environment so it can run unattended. Restrict that
+# environment's deployment branches to `main` (Settings > Environments > lab-destroy).
+#
+# Note: GitHub pauses scheduled workflows after 60 days without repo activity (public repos).
+on:
+  schedule:
+    - cron: "0 17 * * *" # 17:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-eks # shares the lock with terraform-apply
+  cancel-in-progress: false
+
+env:
+  CLUSTER_NAME: aws-playground-lab
+  AWS_REGION: us-east-1
+  # Variables still need values for `terraform destroy` to evaluate the config.
+  TF_VAR_admin_principal_arns: ${{ vars.ADMIN_PRINCIPAL_ARNS || '[]' }}
+  TF_VAR_enable_pod_identity_demo: ${{ vars.ENABLE_POD_IDENTITY_DEMO || 'false' }}
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    environment: lab-destroy
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.10"
+          terraform_wrapper: false
+
+      - name: init
+        working-directory: eks
+        run: terraform init -input=false -backend-config="bucket=${{ vars.TF_STATE_BUCKET }}"
+
+      - name: anything to destroy?
+        id: state
+        working-directory: eks
+        run: |
+          n=$(terraform state list | wc -l)
+          echo "resources=$n" >> "$GITHUB_OUTPUT"
+
+      - name: remove load balancers created by Kubernetes
+        if: steps.state.outputs.resources != '0'
+        run: |
+          if aws eks describe-cluster --name "$CLUSTER_NAME" >/dev/null 2>&1; then
+            aws eks update-kubeconfig --name "$CLUSTER_NAME"
+            kubectl delete ingress --all -A --ignore-not-found --timeout=180s || true
+            kubectl get svc -A -o json \
+              | jq -r '.items[] | select(.spec.type=="LoadBalancer") | "\(.metadata.namespace) \(.metadata.name)"' \
+              | while read -r ns name; do kubectl delete svc -n "$ns" "$name" --timeout=180s || true; done
+            sleep 30
+          fi
+
+      - name: terraform destroy
+        if: steps.state.outputs.resources != '0'
+        working-directory: eks
+        run: terraform destroy -input=false -auto-approve
