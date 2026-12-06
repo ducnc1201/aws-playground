@@ -63,6 +63,7 @@ jobs:
       - name: deploy
         run: |
           aws eks update-kubeconfig --name "$CLUSTER_NAME"
-          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|" k8s/app.yaml
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|; s|S3_BUCKET_PLACEHOLDER|aws-playground-lab-podid-${ACCOUNT_ID}|" k8s/app.yaml
           kubectl apply -f k8s/app.yaml
           kubectl -n demo rollout status deployment/hello --timeout=180s

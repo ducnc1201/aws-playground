@@ -17,3 +17,7 @@ crash.log
 # Local
 .env
 *.pem
+
+# Python
+__pycache__/
+*.pyc

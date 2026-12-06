@@ -30,6 +30,10 @@ spec:
           env:
             - name: APP_VERSION
               value: VERSION_PLACEHOLDER
+            # Pod Identity demo bucket; the deploy workflow fills in the account id.
+            # Only used by /s3 and /s3/<key>; harmless if the demo is disabled.
+            - name: S3_BUCKET
+              value: S3_BUCKET_PLACEHOLDER
           readinessProbe:
             httpGet:
               path: /healthz
