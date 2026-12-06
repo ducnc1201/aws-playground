@@ -28,10 +28,35 @@ aws sts get-caller-identity   # must show account 575936991244 and AWSReservedSS
 The SSO session lasts up to the permission set's session duration (8 h); run `aws sso login` again after it expires.
 
 ## Before you start
-1. Done: Organizations, the `aws-playground-lab` member account, an Identity Center user with the
-   `AdministratorAccess` permission set assigned to that account. Do not use the root user for lab work.
-   (The root user also cannot be an EKS access-entry principal.)
-2. Create a GitHub repo and note `OWNER/REPO`.
+Do these once, in this order. Sections 1 and 2 assume all of it is done.
+
+1. **Tools in WSL**: `terraform` >= 1.10 (the S3 backend uses native locking), AWS CLI v2, `gh` (signed in:
+   `gh auth status`), `kubectl`. Docker is not needed locally; CI builds the image.
+2. **AWS accounts** (done here): an Organization, the `aws-playground-lab` member account, and an Identity
+   Center user with the `AdministratorAccess` permission set assigned to that account. Do not use the root
+   user for lab work. (The root user also cannot be an EKS access-entry principal.)
+3. **Sign in and check the account** before any `terraform` command. A wrong account is the most expensive
+   mistake here (see Lessons learned):
+   ```bash
+   aws sso login --profile aws-playground && export AWS_PROFILE=aws-playground
+   aws sts get-caller-identity --query Account --output text    # must print 575936991244
+   ```
+4. **GitHub repo**: create it (private is fine), push this code to `main`, and write down `OWNER/REPO`.
+   Then read its OIDC subject format; you need it for `github_sub_prefix` in step 1:
+   ```bash
+   gh api repos/OWNER/REPO/actions/oidc/customization/sub --jq .sub_claim_prefix
+   ```
+   If this prints `repo:OWNER@<id>/REPO@<id>` (repos created after 2026-07-15), use that whole string.
+   If it prints `null` or `repo:OWNER/REPO`, leave `github_sub_prefix` out.
+5. **Values to have ready**: your alert e-mail address (the budget sends mail there), the member account id,
+   and the SSO admin role ARN (`aws iam list-roles --query "Roles[?contains(RoleName,'AWSReservedSSO_AdministratorAccess')].Arn" --output text`),
+   which goes into `ADMIN_PRINCIPAL_ARNS` in step 2.
+6. **Expect this order**: bootstrap (local, about 2 min) > GitHub variables and environments > `apply`
+   workflow (about 12 min) > `deploy-app` > use > `destroy`. Nothing in `eks/` works before bootstrap, and
+   the deploy part of `deploy-app` (`deploy=true`) fails until the cluster exists. Building the image works
+   without it.
+7. **Cost**: bootstrap is about $0.10/month; the cluster is about $0.14/hour while it exists. Decide when you
+   will destroy it before you start it.
 
 ## 1. Bootstrap (once, local)
 ```bash
@@ -88,8 +113,56 @@ curl localhost:8080/s3/hello.txt
 ```
 
 ## 4. Tear down (always)
+
+### a. After every session: destroy the cluster
 Actions > terraform-apply > `destroy`. The nightly job is only a backstop.
-Then check the console for leftover EC2 instances, volumes, load balancers, NAT gateways, Elastic IPs.
+Then check for leftovers (EC2 instances, volumes, load balancers, NAT gateways, Elastic IPs, EKS clusters):
+```bash
+aws eks list-clusters --query clusters --output text
+aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
+  --query 'Reservations[].Instances[].InstanceId' --output text
+aws ec2 describe-nat-gateways --filter Name=state,Values=pending,available --query 'NatGateways[].NatGatewayId' --output text
+```
+Empty output means nothing is billing. `bootstrap/` (about $0.10/month) can stay.
+
+### b. Finished with the lab: remove bootstrap too
+Only after (a) is done. Destroy `eks/` first: the `destroy` workflow needs the apply role and the state
+bucket, and both disappear with bootstrap.
+
+1. `cd bootstrap && terraform destroy`. It removes 17 of 18 resources, then **fails on the state bucket**:
+   ```
+   Error: deleting S3 Bucket (aws-playground-tfstate-...): ... BucketNotEmpty:
+   The bucket you tried to delete is not empty. You must delete all versions in the bucket.
+   ```
+   This is expected, not a mistake. The bucket is versioned, so even after the objects are deleted the old
+   versions and delete markers remain, and the bucket has `force_destroy = false` on purpose so a stray
+   `destroy` cannot wipe your state history.
+2. Empty and delete the bucket by hand. This is permanent: it deletes every state version, including the
+   `bootstrap` state itself, which lives in this bucket (so running `terraform destroy` again would find
+   nothing and leave the bucket behind). Check the account first.
+   ```bash
+   B=aws-playground-tfstate-575936991244
+   aws sts get-caller-identity --query Account --output text      # 575936991244
+   for kind in Versions DeleteMarkers; do
+     aws s3api list-object-versions --bucket $B --max-items 1000 \
+       --query "{Objects: $kind[].{Key:Key,VersionId:VersionId}}" --output json > /tmp/del.json
+     [ "$(python3 -c 'import json;print(len(json.load(open("/tmp/del.json"))["Objects"] or []))')" -gt 0 ] \
+       && aws s3api delete-objects --bucket $B --delete file:///tmp/del.json --query 'length(Deleted)' --output text
+   done
+   aws s3api delete-bucket --bucket $B
+   ```
+   `delete-objects` takes at most 1000 keys; with more, repeat the loop until it deletes nothing.
+3. Verify: `aws s3api head-bucket --bucket $B` must say `404 Not Found`; `aws iam list-roles` shows no
+   `aws-playground-*` roles; `aws iam list-open-id-connect-providers` is empty.
+4. Clean up the rest: delete the local `bootstrap/backend.tf` and `terraform.tfvars` (git-ignored), and the
+   five GitHub repository variables, which now point at deleted resources.
+
+What you lose by removing bootstrap: the **budget alert** (`aws-playground-monthly`) goes with it, so nothing
+mails you about spend any more, and the GitHub workflows fail until you run bootstrap again and update the
+variables. To start over, repeat sections 1 and 2.
+
+Do not delete the state bucket, the ECR repo or the state object by hand while Terraform still manages them;
+see "Cleanup done by hand breaks Terraform" and "Recovering lost Terraform state" below.
 
 ## Lessons learned
 
