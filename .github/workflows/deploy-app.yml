@@ -17,6 +17,11 @@ permissions:
   contents: read
   id-token: write
 
+# One run at a time, so a push run and a manual run never push the same tag simultaneously.
+concurrency:
+  group: deploy-app
+  cancel-in-progress: false
+
 env:
   AWS_REGION: us-east-1
   CLUSTER_NAME: aws-playground-lab
@@ -43,10 +48,17 @@ jobs:
         run: |
           echo "image=${{ steps.ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}:${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
 
-      - name: build and push
+      # ECR tags are immutable and the tag is the commit SHA, so the push run and a manual run
+      # for the same commit would collide. Build only if this commit's image does not exist yet.
+      - name: build and push (skipped if this commit's image is already in ECR)
         run: |
-          docker build -t "${{ steps.meta.outputs.image }}" app
-          docker push "${{ steps.meta.outputs.image }}"
+          if aws ecr describe-images --repository-name "${{ vars.ECR_REPOSITORY }}" \
+               --image-ids imageTag="${GITHUB_SHA}" >/dev/null 2>&1; then
+            echo "Image ${GITHUB_SHA} already exists in ECR, skipping build and push."
+          else
+            docker build -t "${{ steps.meta.outputs.image }}" app
+            docker push "${{ steps.meta.outputs.image }}"
+          fi
 
   deploy:
     needs: build-push
