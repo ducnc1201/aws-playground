@@ -7,6 +7,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 COPY main.py .
+COPY static ./static
 
 # Non-root user
 RUN useradd --uid 10001 --no-create-home appuser

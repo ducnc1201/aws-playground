@@ -1,0 +1,64 @@
+:root {
+  --bg: #f7f8fa; --card: #fff; --fg: #1d2330; --muted: #5d6677; --line: #dde1e8;
+  --accent: #2563eb; --ok: #166534; --ok-bg: #dcfce7; --bad: #991b1b; --bad-bg: #fee2e2;
+  --warn: #92400e; --warn-bg: #fef3c7; --code: #eef1f6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1420; --card: #171d2c; --fg: #e6e9f0; --muted: #98a1b3; --line: #2a3246;
+    --accent: #6ea0ff; --ok: #86efac; --ok-bg: #14341f; --bad: #fca5a5; --bad-bg: #3b1818;
+    --warn: #fcd34d; --warn-bg: #3a2c0c; --code: #20283a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+header, main, footer { max-width: 960px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 32px; }
+h1 { margin: 0 0 8px; font-size: 28px; }
+h2 { font-size: 21px; margin: 0 0 8px; }
+h3 { font-size: 16px; margin: 24px 0 8px; }
+.num { display: inline-block; background: var(--accent); color: #fff; border-radius: 6px; padding: 0 8px; margin-right: 8px; font-size: 14px; }
+.lead { color: var(--muted); max-width: 70ch; }
+.muted { color: var(--muted); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin: 20px 0; }
+code, pre { background: var(--code); border-radius: 4px; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+code { padding: 1px 5px; }
+pre { margin: 8px 0 0; padding: 10px; overflow: auto; white-space: pre-wrap; word-break: break-word; max-height: 260px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+.chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 2px 12px; font-size: 13px; }
+.chip b { color: var(--muted); font-weight: 500; margin-right: 4px; }
+
+ol.flow { counter-reset: step; list-style: none; padding: 0; margin: 12px 0; }
+ol.flow li { counter-increment: step; position: relative; padding: 6px 0 6px 40px; }
+ol.flow li::before {
+  content: counter(step); position: absolute; left: 0; top: 6px; width: 26px; height: 26px; border-radius: 50%;
+  background: var(--accent); color: #fff; text-align: center; line-height: 26px; font-size: 13px;
+}
+
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); }
+th { width: 24%; font-weight: 600; white-space: nowrap; }
+td.val { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
+td.why { color: var(--muted); }
+tr.key th, tr.key td.val { background: var(--warn-bg); }
+.notice { border-left: 4px solid var(--accent); background: var(--code); padding: 8px 12px; border-radius: 4px; margin: 10px 0; }
+
+.toolbar { margin: 8px 0 12px; }
+button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px; padding: 6px 14px; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: .55; cursor: progress; }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.cards { display: grid; gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 10px; padding: 14px; }
+.card h4 { margin: 0 0 4px; font-size: 15px; }
+.card p { margin: 4px 0; }
+.card .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+.card input { font: 13px ui-monospace, Consolas, monospace; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); min-width: 12ch; }
+.result { margin-top: 10px; }
+.badge { display: inline-block; font-size: 13px; font-weight: 600; border-radius: 999px; padding: 1px 10px; margin-right: 6px; }
+.badge.allowed { background: var(--ok-bg); color: var(--ok); }
+.badge.denied { background: var(--bad-bg); color: var(--bad); }
+.badge.error { background: var(--warn-bg); color: var(--warn); }
+.expect { font-size: 13px; color: var(--muted); }
+.what { margin-top: 8px; }
+footer { color: var(--muted); font-size: 13px; padding-bottom: 32px; }

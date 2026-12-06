@@ -5,7 +5,7 @@ Cheap EKS + Terraform + GitHub Actions (OIDC) lab. Design and cost model: [PLAN.
 ```
 bootstrap/   permanent (~$0.10/mo): state bucket, GitHub OIDC provider, CI roles, ECR, budget
 eks/         ephemeral (~$0.14/hr):  VPC, EKS, Spot nodes, access entries, optional Pod Identity demo
-app/         demo HTTP service + Dockerfile
+app/         demo web page + API (stdlib Python, UI in app/static) + Dockerfile
 k8s/         manifests deployed by CI
 .github/workflows/
   terraform-pr.yml      fmt, validate, tflint, trivy, plan comment on PRs (role: gha-plan)
@@ -66,9 +66,22 @@ Actions > terraform-apply > Run workflow > `apply` (about 12 min). Then deploy w
 aws eks update-kubeconfig --region us-east-1 --name aws-playground-lab
 kubectl -n demo port-forward svc/hello 8080:80
 ```
-Pod Identity demo: set `ENABLE_POD_IDENTITY_DEMO=true`, re-apply, then run deploy-app (it injects
-`S3_BUCKET=aws-playground-lab-podid-<ACCOUNT_ID>` into the pods). Routes: `/s3` lists keys,
-`/s3/hello.txt` returns that object's content (first 1 MiB; 404 if the key is missing, 403 if denied).
+Open http://localhost:8080 for the demo page. It explains, step by step, how the code got here
+(GitHub OIDC to AWS) and how the pod calls AWS (Pod Identity), and has buttons that make real AWS calls as the
+pod: who am I, list and read the demo bucket (allowed), and three calls IAM refuses (list all buckets, write,
+read the state bucket). "Run all, in order" runs them in sequence.
+
+- The **deploy receipt** shows the decoded claims of a GitHub OIDC token (`sub`, `aud`, `iss`, repo, ref, sha,
+  run id), fetched and decoded by the deploy-app workflow and stored as the `deploy-info` ConfigMap. The token
+  itself is never printed or stored. The page shows no secrets: no Pod Identity token, no temporary keys.
+- The Pod Identity cards need `ENABLE_POD_IDENTITY_DEMO=true` and a re-apply. deploy-app injects
+  `S3_BUCKET=aws-playground-lab-podid-<ACCOUNT_ID>` into the pods. Without the demo they report
+  `NoCredentialsError` or `NoSuchBucket`, which is a lesson too.
+- If the receipt is empty, the pod was not deployed by the workflow or the ConfigMap step failed (that step is
+  allowed to fail without failing the deploy; check the run log).
+
+Plain endpoints for curl: `/healthz`, `/s3` (list keys), `/s3/hello.txt` (object content, first 1 MiB; 404 if
+the key is missing, 403 if denied), and `/` returns JSON `{pod, version}` unless the client asks for HTML.
 ```bash
 curl localhost:8080/s3
 curl localhost:8080/s3/hello.txt

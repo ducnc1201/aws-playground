@@ -34,6 +34,19 @@ spec:
             # Only used by /s3 and /s3/<key>; harmless if the demo is disabled.
             - name: S3_BUCKET
               value: S3_BUCKET_PLACEHOLDER
+            # Shown on the demo page (downward API: the pod learns facts about itself, no API access needed).
+            - name: POD_NAMESPACE
+              valueFrom: { fieldRef: { fieldPath: metadata.namespace } }
+            - name: POD_SERVICE_ACCOUNT
+              valueFrom: { fieldRef: { fieldPath: spec.serviceAccountName } }
+            - name: NODE_NAME
+              valueFrom: { fieldRef: { fieldPath: spec.nodeName } }
+          volumeMounts:
+            # The "receipt" of the deploy (decoded GitHub OIDC claims), written by deploy-app.yml.
+            # optional: true, so the pod still starts when the workflow did not create it.
+            - name: deploy-info
+              mountPath: /etc/deploy-info
+              readOnly: true
           readinessProbe:
             httpGet:
               path: /healthz
@@ -55,6 +68,11 @@ spec:
             runAsNonRoot: true
             capabilities:
               drop: ["ALL"]
+      volumes:
+        - name: deploy-info
+          configMap:
+            name: deploy-info
+            optional: true
 ---
 # ClusterIP on purpose: a LoadBalancer Service creates an ELB (~$0.02/hr + IPs).
 # Reach it with: kubectl -n demo port-forward svc/hello 8080:80

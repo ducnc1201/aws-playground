@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aws-playground: OIDC and Pod Identity demo</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header>
+  <h1>No secrets anywhere</h1>
+  <p class="lead">
+    This page runs in a pod on EKS. Nothing in this repo, this image or this cluster contains an AWS access key.
+    Both hops below swap a short-lived signed token for short-lived AWS credentials.
+  </p>
+  <div id="chips" class="chips" aria-label="Pod details"></div>
+</header>
+
+<main>
+  <section>
+    <h2><span class="num">Part 1</span> How did this code get here? GitHub Actions to AWS with OIDC</h2>
+    <p>
+      The <code>deploy-app</code> workflow pushed this image to ECR and applied it to the cluster. It never had an AWS key.
+      It proved who it was with a token that GitHub signed.
+    </p>
+    <ol class="flow">
+      <li><b>The job asks GitHub for an ID token.</b> A JWT signed by GitHub, valid only briefly, saying
+        "I am the workflow run for this repo, on this branch" (the claims in the receipt below).</li>
+      <li><b>The job calls <code>sts:AssumeRoleWithWebIdentity</code></b> with that token and the ARN of the
+        <code>gha-deploy</code> role.</li>
+      <li><b>AWS verifies the signature.</b> It fetches GitHub's public keys through the IAM OIDC provider
+        <code>token.actions.githubusercontent.com</code> that Terraform registered once.</li>
+      <li><b>AWS checks the role's trust policy.</b> The token's <code>aud</code> must be
+        <code>sts.amazonaws.com</code> and its <code>sub</code> must match exactly. Another repo, branch or
+        environment gets "Not authorized to perform sts:AssumeRoleWithWebIdentity".</li>
+      <li><b>AWS returns temporary credentials</b> (about an hour) for that role. The job pushes to ECR and
+        calls <code>eks:DescribeCluster</code>. Nothing is stored.</li>
+      <li><b>Kubernetes decides separately.</b> The role is mapped to the cluster by an EKS access entry that only
+        allows the <code>demo</code> namespace.</li>
+    </ol>
+
+    <h3>Receipt from the deploy that created this pod</h3>
+    <div id="receipt" class="receipt"><p class="muted">Loading...</p></div>
+  </section>
+
+  <section>
+    <h2><span class="num">Part 2</span> How does this pod call AWS? EKS Pod Identity</h2>
+    <p>
+      The same idea, one level down: the pod proves it is ServiceAccount <code id="sa-name">s3-reader</code>, and
+      AWS hands it a role. Nothing was injected into the pod by hand.
+    </p>
+    <ol class="flow">
+      <li><b>Kubernetes gives the pod a token.</b> The kubelet mounts a short-lived ServiceAccount token.</li>
+      <li><b>The SDK finds a credentials URL.</b> A webhook sets <code>AWS_CONTAINER_CREDENTIALS_FULL_URI</code>
+        and a token file path, because a Pod Identity association exists for this ServiceAccount.</li>
+      <li><b>The Pod Identity Agent</b> (a DaemonSet on the node, at a link-local address) receives the token.</li>
+      <li><b>EKS looks up the association</b> (cluster + namespace + ServiceAccount) and calls
+        <code>AssumeRoleForPodIdentity</code>. The role trusts <code>pods.eks.amazonaws.com</code>.</li>
+      <li><b>The SDK gets temporary credentials</b> and refreshes them before they expire.</li>
+      <li><b>IAM evaluates every call</b> against the role's policy. It is allowed to list and read one bucket and
+        nothing else.</li>
+    </ol>
+
+    <h3>This pod's credential setup</h3>
+    <div id="creds" class="receipt"><p class="muted">Loading...</p></div>
+
+    <h3>Try it</h3>
+    <p class="muted">Each button makes a real AWS call as this pod. Green means IAM allowed it, red means IAM refused it.
+      The three red ones are the point: they show what the role cannot do.</p>
+    <div class="toolbar"><button id="run-all" class="primary">Run all, in order</button></div>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <section>
+    <h2>Why this matters</h2>
+    <ul>
+      <li>Nothing to leak: no key in GitHub secrets, in the image or in a Kubernetes Secret.</li>
+      <li>Nothing to rotate: each credential expires on its own, in minutes to hours.</li>
+      <li>Narrow by construction: the CI role trusts one repo and branch, the pod role reaches one bucket.</li>
+      <li>Auditable: every call in CloudTrail names the role and the session (the repo run or the pod).</li>
+    </ul>
+  </section>
+</main>
+<footer>aws-playground demo. Reachable only through <code>kubectl port-forward</code>.</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
