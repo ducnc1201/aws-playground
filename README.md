@@ -159,9 +159,72 @@ Problems hit while building this lab, and what to do about each.
 - Use a `.gitignore` before the first `git add -A` (`__pycache__/`, `*.pyc`, state, tfvars).
 - `kubectl` installed via snap is on `/snap/bin`, which non-interactive WSL shells do not have in `PATH`.
 
+**Cleanup done by hand breaks Terraform**
+- Deleting the ECR repo and the state object `bootstrap/terraform.tfstate` in the console left the real
+  resources (OIDC provider, roles, budget, state bucket) in AWS while Terraform's state was empty. The next
+  `terraform apply` planned to create all 18 resources, created two, and failed on the rest with
+  `EntityAlreadyExists`, `BucketAlreadyExists` and `DuplicateRecordException`.
+- Never delete the live `terraform.tfstate` in S3. To remove resources use `terraform destroy`, or leave them:
+  the permanent stack costs about $0.10/month and the ECR images about $0.04/month.
+- Because the state bucket is versioned, this is recoverable. See "Recovering lost Terraform state" below.
+
 **Not exercised yet**
 - The PR plan workflow (`terraform-pr.yml`) has not been run on a real pull request.
 - The `lab` environment still needs the required-reviewer rule set in GitHub (the README says it should have one).
+
+## Recovering lost Terraform state
+
+Symptom: `terraform plan` wants to **create** resources you know exist, and `apply` then fails with
+`EntityAlreadyExists`, `BucketAlreadyExists` or `DuplicateRecordException`. Usually the state object in S3
+was deleted or replaced by an empty one. The state bucket is versioned, so older versions are still there.
+The commands below use the `bootstrap` stack; for the cluster stack use the key `eks/terraform.tfstate`
+and the `eks/` directory (its state is empty on purpose after a destroy, so only do this if you expected
+resources in it).
+
+1. **Stop.** Do not run `apply` again. Sign in and check the account:
+   ```bash
+   export AWS_PROFILE=aws-playground AWS_PAGER=""
+   aws sts get-caller-identity --query Account --output text   # 575936991244
+   B=aws-playground-tfstate-575936991244
+   KEY=bootstrap/terraform.tfstate
+   (cd bootstrap && terraform state list)                      # empty or short = state was lost
+   ```
+2. **Find the last good version.** A healthy bootstrap state is tens of KB with 18 managed resources; an empty
+   one is about 180 bytes. Delete markers show someone deleted the object.
+   ```bash
+   aws s3api list-object-versions --bucket $B --prefix $KEY \
+     --query "Versions[?Key=='$KEY'].[VersionId,LastModified,Size,IsLatest]" --output table
+   aws s3api list-object-versions --bucket $B --prefix $KEY \
+     --query "DeleteMarkers[?Key=='$KEY'].[VersionId,LastModified]" --output table
+   GOOD=<VersionId of the newest large version>
+   ```
+   Optional, to see who did it: CloudTrail event history for `DeleteRepository`, `DeleteRole` etc. shows the
+   user agent (a browser means the console). S3 object deletes are not logged unless data events are on.
+3. **Dry-run the restore** in a scratch directory. Nothing in AWS or the real state changes. Expect
+   "No changes". If it wants to create or change things, pick another version, or see step 6.
+   ```bash
+   mkdir /tmp/statecheck && cd /tmp/statecheck
+   cp <repo>/bootstrap/*.tf <repo>/bootstrap/terraform.tfvars <repo>/bootstrap/.terraform.lock.hcl .
+   rm -f backend.tf                                            # use a local state file here
+   aws s3api get-object --bucket $B --key $KEY --version-id $GOOD terraform.tfstate
+   terraform init && terraform plan -lock=false
+   ```
+4. **Restore it** by copying that version over the current one. This creates a new version and keeps the
+   others, so it is reversible. Make sure no lock is held (`$KEY.tflock` should not exist).
+   ```bash
+   aws s3api copy-object --bucket $B --key $KEY --copy-source "$B/$KEY?versionId=$GOOD"
+   ```
+5. **Verify** with the real backend: `cd bootstrap && terraform plan` must say "No changes".
+   Resources recreated meanwhile under the same name (for example an ECR repo you deleted and Terraform
+   re-created) are fine: Terraform finds them by name.
+6. **If no good version exists** (the bucket was emptied or versioning was off): rebuild the state with
+   `terraform import` for each resource, or `import {}` blocks. The IDs are shown in the errors above and
+   by `aws iam list-open-id-connect-providers`, `aws iam list-roles`, `aws budgets describe-budgets`. The
+   18 resources are listed in `terraform plan` output on an empty state. Last resort: delete the remaining
+   resources by hand and re-run `terraform apply`. Never delete the state bucket's versions before you
+   are sure you do not need them.
+7. If a run died and left a lock: `terraform force-unlock <LOCK_ID>` (the ID is printed in the error).
+   Only when you are sure nothing is still running.
 
 ## Local alternative (no CI)
 ```bash
