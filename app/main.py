@@ -210,6 +210,9 @@ def run_action(name, body):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Drop connections that send nothing (browsers open idle "preconnect" sockets) so they cannot pin a thread.
+    timeout = 15
+
     def _send(self, code, body, ctype="application/json"):
         data = body if isinstance(body, bytes) else body.encode()
         self.send_response(code)
