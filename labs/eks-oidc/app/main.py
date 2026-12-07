@@ -266,7 +266,7 @@ def act_db_query(_body):
         row = conn.run(
             "SELECT current_user, current_database(), version(), "
             "(SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()), "
-            "pg_has_role(current_user, 'rds_iam', 'member'), CAST(inet_server_addr() AS text)"
+            "pg_has_role(current_user, 'rds_iam', 'member'), host(inet_server_addr())"
         )[0]
     finally:
         conn.close()

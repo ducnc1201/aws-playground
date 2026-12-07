@@ -133,9 +133,18 @@ Cost: `db.t4g.micro` Single-AZ with 20 GB of gp2 is exactly what the AWS Free pl
 Tier cover, but I could not confirm this account is on either: the Free Tier API returned no plan data for it
 (a member account created through Organizations may be on the paid plan). Without the free allowance it is about
 $0.016/hour plus roughly $2.30/month for storage while it exists. It lives in the ephemeral `eks/` stack, so the
-normal `destroy` removes it; check the RDS console for any instance left over. Status: written and checked
-offline (terraform validate, unit tests with faked boto3 and pg8000, manifest and workflow checks); not yet run
-against real AWS.
+normal `destroy` removes it; check the RDS console for any instance left over.
+
+Status: run end to end on 2026-12-07. `terraform-apply` created the instance (about 10 extra minutes), `deploy-app`
+ran the `db-init` Job, and all five calls behaved as in the table, from the browser too: TLS on, `app_iam` a member
+of `rds_iam`, rows written by both pods visible to each other, `other_iam` and a guessed password refused with
+`28000 PAM authentication failed`. After `destroy` there was no instance, subnet group, security group or secret
+left (the managed admin secret is gone, even from the pending-deletion list). One bug only a real run could find:
+`pg8000` 1.31.2 crashed with `AttributeError: module 'scramp' has no attribute 'make_channel_binding'` on the first
+TLS login, because scramp 1.5.0 removed that function while pg8000 only requires `scramp>=1.4.5`. It is pinned in
+`app/requirements.txt`. What was not isolated: the denial for `other_iam` is attributed to the IAM policy (the
+token is valid and the user is IAM-enabled, so nothing else differs), but RDS returns the same message for any
+failed IAM login, so it is not proven by removing the permission.
 
 Plain endpoints for curl: `/healthz`, `/s3` (list keys), `/s3/hello.txt` (object content, first 1 MiB; 404 if
 the key is missing, 403 if denied), and `/` returns JSON `{pod, version}` unless the client asks for HTML.
@@ -187,8 +196,12 @@ bucket, and both disappear with bootstrap.
    `delete-objects` takes at most 1000 keys; with more, repeat the loop until it deletes nothing.
 3. Verify: `aws s3api head-bucket --bucket $B` must say `404 Not Found`; `aws iam list-roles` shows no
    `aws-playground-*` roles; `aws iam list-open-id-connect-providers` is empty.
-4. Clean up the rest: delete the local `bootstrap/backend.tf` and `terraform.tfvars` (git-ignored), and the
-   five GitHub repository variables, which now point at deleted resources.
+4. Clean up the rest: delete the local `bootstrap/backend.tf` and `terraform.tfvars` (git-ignored), and, unless you will
+   re-bootstrap, the five GitHub repository variables, which now point at deleted resources. Also delete
+   `bootstrap/.terraform/terraform.tfstate` (a cache of the old S3 backend). If you keep it, the next
+   `terraform apply` stops with "Backend initialization required ... Unsetting the previously set backend",
+   and even `terraform init -reconfigure` did not clear it here. The role ARNs and bucket name come back
+   identical on re-bootstrap, so the GitHub variables can simply stay.
 
 What you lose by removing bootstrap: the **budget alert** (`aws-playground-monthly`) goes with it, so nothing
 mails you about spend any more, and the GitHub workflows fail until you run bootstrap again and update the
@@ -277,10 +290,9 @@ Problems hit while building this lab, and what to do about each.
 **Not exercised yet**
 - The PR plan workflow (`terraform-pr.yml`) has not been run on a real pull request.
 - The `lab` environment still needs the required-reviewer rule set in GitHub (the README says it should have one).
-- The RDS IAM-authentication demo (`enable_rds_demo`) has never been applied. Things most likely to need a fix on
-  the first real run: IAM permissions of the apply role (RDS, `rds!` secrets, KMS via service), the RDS
-  service-linked role (it did not exist in this account yet), the `rds_iam` grants in `db-init`, and
-  `pg8000` TLS against the RDS CA bundle. The unit tests fake all of these.
+- Nothing else from the RDS demo: it was applied, tested and destroyed once (see its Status above). Not
+  checked: whether this account's plan makes the instance free (the Free Tier API had no data for it), and the
+  exact bill; look at Cost Explorer for 2026-12-07 after a day or two.
 
 ## Recovering lost Terraform state
 
