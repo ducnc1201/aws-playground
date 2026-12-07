@@ -1,2 +1,5 @@
 boto3==1.40.0
 pg8000==1.31.2
+# pg8000 1.31.2 declares only "scramp>=1.4.5" but calls scramp.make_channel_binding, which scramp 1.5.0 removed
+# (found live: AttributeError at the first TLS login). Keep this pin until pg8000 is upgraded and re-tested.
+scramp==1.4.5

@@ -126,7 +126,14 @@ jobs:
             kubectl -n demo delete job db-init --ignore-not-found
             sed -i "s|IMAGE_PLACEHOLDER|${IMAGE}|; s|DB_HOST_PLACEHOLDER|${DB_HOST}|; s|DB_SECRET_ARN_PLACEHOLDER|${DB_SECRET_ARN}|" labs/eks-oidc/k8s/db-init.yaml
             kubectl apply -f labs/eks-oidc/k8s/db-init.yaml
-            if ! kubectl -n demo wait --for=condition=complete job/db-init --timeout=240s; then
+            # Wait for success OR failure, whichever comes first, so a broken Job fails the deploy in seconds
+            # instead of after the full timeout.
+            kubectl -n demo wait --for=condition=complete job/db-init --timeout=240s >/dev/null 2>&1 & W1=$!
+            kubectl -n demo wait --for=condition=failed job/db-init --timeout=240s >/dev/null 2>&1 & W2=$!
+            wait -n $W1 $W2 || true
+            kill $W1 $W2 2>/dev/null || true
+            if [ "$(kubectl -n demo get job db-init -o jsonpath='{.status.succeeded}')" != "1" ]; then
+              echo "::error::db-init did not complete; its log follows"
               kubectl -n demo logs job/db-init --tail=40 || true
               exit 1
             fi
