@@ -34,6 +34,15 @@ function fmtClaim(k, v) {
   return typeof v === "object" ? JSON.stringify(v) : String(v);
 }
 
+// Which role this lab's trust policies map a given `sub` to (bootstrap/github_oidc.tf). Matches the end of the sub,
+// so it works for both the classic and the immutable prefix.
+function roleForSub(sub) {
+  if (/:pull_request$/.test(sub)) return "gha-plan";
+  if (/:environment:(lab|lab-destroy)$/.test(sub)) return "gha-apply";
+  if (/:ref:refs\/heads\/main$/.test(sub)) return "gha-deploy";
+  return null;
+}
+
 function chip(label, value) {
   return value ? h("span", { class: "chip" }, h("b", { text: label }), value) : null;
 }
@@ -71,9 +80,15 @@ function renderReceipt(info) {
   const parts = [h("table", {}, h("tbody", {}, ...rows))];
   if (c.sub) {
     parts.push(h("p", { class: "notice" },
-      "The deploy role's trust policy accepts a token only if ",
+      "The trust policy of the role this job assumed accepts a token only if ",
       h("code", { text: "aud = sts.amazonaws.com" }), " and ", h("code", { text: "sub = " + c.sub }),
       ". That one string is the whole login."));
+    const role = roleForSub(c.sub);
+    const sentence = role
+      ? ["In this lab, a ", h("code", { text: "sub" }), " ending like that belongs to the role ", h("code", { text: role }),
+         ". If the token had come from a pull request or another branch, AWS would have refused it."]
+      : ["This ", h("code", { text: "sub" }), " matches none of the three situations the lab's roles trust, so AWS would refuse it."];
+    parts.push(h("p", {}, ...sentence));
   }
   if (dep.aws_identity_arn) {
     parts.push(h("p", {}, "What AWS answered (", h("code", { text: "sts:GetCallerIdentity" }), "): ", h("code", { text: dep.aws_identity_arn })));

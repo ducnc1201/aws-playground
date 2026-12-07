@@ -78,6 +78,106 @@ terraform output github_variables
 - Environments: `lab` (required reviewer = you) and `lab-destroy` (no reviewer, deployment branches: `main` only).
 - No AWS secrets are needed anywhere. That is the point of OIDC.
 
+## How GitHub Actions logs in to AWS (OIDC)
+
+No workflow in this repo holds an AWS access key. Each job proves who it is with a short-lived token that GitHub
+signs, and AWS swaps it for temporary credentials for one specific role. AWS decides which role a job may take
+by looking at **who the token says is asking** (the `sub` claim), not at any secret the job knows.
+
+```
+ job (your workflow)             GitHub OIDC issuer                       AWS (STS + IAM)
+                                 token.actions.githubusercontent.com
+   |  1. "token for audience sts.amazonaws.com, please"  |
+   | --------------------------------------------------> |
+   |  2. signed JWT: sub, aud, iss, repository, ref, sha |
+   | <-------------------------------------------------- |
+   |  3. AssumeRoleWithWebIdentity(role ARN, JWT)                         |
+   | -------------------------------------------------------------------> |
+   |                  4. verify the signature with GitHub's public keys   |
+   |                     (through the IAM OIDC provider)                  |
+   |                  5. check the role's trust policy: aud AND sub match |
+   |  6. temporary credentials (1 hour) for THAT role only                |
+   | <------------------------------------------------------------------- |
+   |  7. aws, terraform, docker push and kubectl use those credentials
+```
+
+**The four pieces, and where each lives**
+
+| Piece | What it does | Where |
+|---|---|---|
+| `permissions: id-token: write` | Lets the job ask GitHub for an OIDC token at all. Without it there is no token, so nothing to send to AWS. | each workflow's `permissions:` block |
+| `aws-actions/configure-aws-credentials` | Does steps 1 to 3 and exports the credentials as environment variables for the later steps. You only give it `role-to-assume`. | the first AWS step of each job |
+| IAM OIDC provider | Tells AWS "tokens issued by `token.actions.githubusercontent.com` for audience `sts.amazonaws.com` are worth checking". One per account. It trusts the issuer, not any particular repo. | `bootstrap/github_oidc.tf` (`aws_iam_openid_connect_provider`) |
+| Role trust policy | The real access control. Lets `sts:AssumeRoleWithWebIdentity` through only if `aud` is exactly `sts.amazonaws.com` **and** `sub` is exactly one of the listed strings. | `bootstrap/github_oidc.tf` (`trust_subjects` and the `trust` policy documents) |
+
+The role's **permissions policy** (what it may do once assumed) is separate and lives in
+`bootstrap/iam_policies.tf`. The trust policy answers "who may become this role", the permissions policy answers
+"what can this role do".
+
+**Which workflow gets which role.** The `sub` the job presents depends on how the job runs, so each role trusts
+one situation. `<prefix>` is `repo:OWNER/REPO`, or `repo:OWNER@ID/REPO@ID` for repos created after 2026-07-15
+(`github_sub_prefix`).
+
+| Workflow (job) | How it runs | `sub` in its token | Role it assumes | What that role may do |
+|---|---|---|---|---|
+| `terraform-pr` (`plan-eks`) | a pull request from this repo | `<prefix>:pull_request` | `gha-plan` | read-only, plus the state lock file |
+| `terraform-apply` | manual run, job has `environment: lab` | `<prefix>:environment:lab` | `gha-apply` | create and destroy exactly the `eks/` stack |
+| `nightly-destroy` | schedule, job has `environment: lab-destroy` | `<prefix>:environment:lab-destroy` | `gha-apply` | the same role; this workflow only ever runs `destroy` |
+| `deploy-app` | push to `main`, or a manual run on `main`; no `environment:` | `<prefix>:ref:refs/heads/main` | `gha-deploy` | push to ECR, describe the cluster, and (via an EKS access entry) manage the `demo` namespace only |
+
+Things to notice:
+- `terraform-apply` and `nightly-destroy` share a role but arrive through different **environments**, and the
+  role trusts both names. The environment's protection rules (a required reviewer on `lab`) run *before* the job
+  gets its token, so the approval gate and the AWS trust are the same switch.
+- `deploy-app` deliberately has no `environment:`. Adding one would change its `sub` to
+  `<prefix>:environment:...` and the `gha-deploy` trust (`ref:refs/heads/main`) would stop matching.
+- The static checks in `terraform-pr` never touch AWS. Only the plan job requests a token, and PRs from forks
+  cannot get one, so they are skipped.
+- `aud` is checked too. A token minted for another audience is refused even if its `sub` matches.
+
+**What a token looks like.** A JWT whose payload carries claims like these (the demo page shows the real ones from
+the deploy that created the pod, in its "receipt"):
+```
+iss  https://token.actions.githubusercontent.com
+aud  sts.amazonaws.com
+sub  repo:OWNER@111/REPO@222:ref:refs/heads/main      <- the only claim the trust policy needs beyond aud
+repository, ref, sha, workflow, job_workflow_ref, run_id, actor, event_name, iat, exp
+```
+Only `sub` and `aud` are matched here. You could also pin `job_workflow_ref` (an exact workflow file and ref) for
+tighter control.
+
+**Why it is safe, and what to never do**
+- Nothing to steal: no key in GitHub secrets, no key in the repo, and the token and credentials expire on their own
+  (the credentials after about an hour).
+- Never use a wildcard like `repo:OWNER/*` in `sub`: any repo of that owner could then assume the role.
+  Trust the exact string each role needs.
+- Keep one role per purpose, so a compromised or misconfigured plan job cannot apply.
+- Role ARNs are not secret, so they are repository **variables**, not secrets.
+
+**Check it yourself**
+```bash
+# who may become each role? (the trust policy)
+aws iam get-role --role-name aws-playground-gha-deploy --query Role.AssumeRolePolicyDocument
+# the OIDC provider (issuer URL and audience)
+aws iam list-open-id-connect-providers
+aws iam get-open-id-connect-provider --open-id-connect-provider-arn <arn from the list>
+# which role did the job really get? Look at a run's log, or add a step:
+aws sts get-caller-identity
+```
+For the token itself, run `deploy-app` and read the receipt on the demo page: it is fetched and decoded by the
+workflow's "write deploy receipt" step, and shows exactly the `sub` and `aud` AWS compared against the trust policy.
+
+**When the login fails**
+
+| What you see in the run | Likely cause | Check |
+|---|---|---|
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | the token reached AWS but the trust policy refused it: the `sub` differs from the role's, or the role is in a different account than the variable points at | compare the `sub` from the receipt (or the job's context: pull request, environment, branch) with `trust_subjects` in `bootstrap/github_oidc.tf` and `github_sub_prefix` |
+| `Could not assume role with OIDC: The web identity token provided could not be validated` | seen here when the OIDC provider and roles had been destroyed: AWS could not validate the token at all | `aws iam list-open-id-connect-providers` and the role must exist in the same account as the ARN variable |
+| no token / "credentials could not be loaded" style errors | the job lacks `permissions: id-token: write` (not reproduced here), or it is a PR from a fork, which gets no token | the workflow's `permissions:` block; run from a branch in this repo |
+| works on `main`, fails on a PR (or the reverse) | a different `sub` means a different role, or no role | the table above |
+
+The lessons below ("GitHub OIDC") explain how each of these was hit while building this lab.
+
 ## 3. Use the cluster
 Actions > terraform-apply > Run workflow > `apply` (about 12 min). Then deploy with deploy-app (manual run).
 ```bash

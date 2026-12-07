@@ -12,7 +12,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  id-token: write # OIDC: lets the job request a GitHub-signed token. No token, no AWS login (no keys exist).
 
 concurrency:
   group: terraform-eks # never run two applies/destroys at once
@@ -34,6 +34,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # OIDC login: asks GitHub for a token (aud sts.amazonaws.com, sub <prefix>:environment:lab because of
+      # `environment: lab` above) and calls sts:AssumeRoleWithWebIdentity. AWS lets it through only if the
+      # gha-apply trust policy lists that exact sub (bootstrap/github_oidc.tf). The result is a set of
+      # temporary credentials for this one role, exported as environment variables for the steps below.
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}

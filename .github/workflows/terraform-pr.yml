@@ -67,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # OIDC login. A job on a pull request presents sub <prefix>:pull_request, which only the read-only
+      # gha-plan role trusts, so a PR can plan but never apply (bootstrap/github_oidc.tf).
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}

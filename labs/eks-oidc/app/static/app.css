@@ -38,6 +38,8 @@ ol.flow li::before {
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { text-align: left; vertical-align: top; padding: 6px 8px; border-top: 1px solid var(--line); }
 th { width: 24%; font-weight: 600; white-space: nowrap; }
+table.grid th { width: auto; white-space: normal; }
+table.grid thead th { border-top: 0; border-bottom: 2px solid var(--line); }
 td.val { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-break: break-all; }
 td.why { color: var(--muted); }
 tr.key th, tr.key td.val { background: var(--warn-bg); }

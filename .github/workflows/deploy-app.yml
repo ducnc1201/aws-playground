@@ -15,7 +15,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write
+  id-token: write # OIDC: lets the job request a GitHub-signed token. No token, no AWS login (no keys exist).
 
 # One run at a time, so a push run and a manual run never push the same tag simultaneously.
 concurrency:
@@ -67,6 +67,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Same OIDC login as in build-push: the job runs on main without an environment, so sub is
+      # <prefix>:ref:refs/heads/main and the role is gha-deploy. EKS maps this role to the `demo` namespace.
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}

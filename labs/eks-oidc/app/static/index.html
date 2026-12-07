@@ -39,6 +39,26 @@
         allows the <code>demo</code> namespace.</li>
     </ol>
 
+    <h3>Which workflow gets which role</h3>
+    <p>
+      The token's <code>sub</code> depends on how the job runs, so every role trusts exactly one situation.
+      <code>&lt;prefix&gt;</code> is this repo, for example <code>repo:OWNER@ID/REPO@ID</code>.
+      The job never chooses its role by name alone: it also has to <em>be</em> the thing the role trusts.
+    </p>
+    <table class="grid">
+      <thead><tr><th>Workflow</th><th>How it runs</th><th><code>sub</code> in its token</th><th>Role</th></tr></thead>
+      <tbody>
+        <tr><td>terraform-pr</td><td>pull request</td><td class="val">&lt;prefix&gt;:pull_request</td><td class="val">gha-plan (read-only)</td></tr>
+        <tr><td>terraform-apply</td><td>manual, <code>environment: lab</code></td><td class="val">&lt;prefix&gt;:environment:lab</td><td class="val">gha-apply</td></tr>
+        <tr><td>nightly-destroy</td><td>schedule, <code>environment: lab-destroy</code></td><td class="val">&lt;prefix&gt;:environment:lab-destroy</td><td class="val">gha-apply</td></tr>
+        <tr><td>deploy-app</td><td>push or manual run on main, no environment</td><td class="val">&lt;prefix&gt;:ref:refs/heads/main</td><td class="val">gha-deploy</td></tr>
+      </tbody>
+    </table>
+    <p class="muted">
+      A pull request cannot become <code>gha-apply</code>: its <code>sub</code> ends in <code>:pull_request</code>, which that
+      role does not list. A branch other than main cannot become <code>gha-deploy</code> for the same reason.
+    </p>
+
     <h3>Receipt from the deploy that created this pod</h3>
     <div id="receipt" class="receipt"><p class="muted">Loading...</p></div>
   </section>
