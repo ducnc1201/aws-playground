@@ -11,7 +11,7 @@
   <h1>No secrets anywhere</h1>
   <p class="lead">
     This page runs in a pod on EKS. Nothing in this repo, this image or this cluster contains an AWS access key.
-    Both hops below swap a short-lived signed token for short-lived AWS credentials.
+    Every hop below swaps a short-lived signed token for short-lived access: AWS credentials, then a database login.
   </p>
   <div id="chips" class="chips" aria-label="Pod details"></div>
 </header>
@@ -72,9 +72,37 @@
   </section>
 
   <section>
+    <h2><span class="num">Part 3</span> How does this pod call a database? RDS IAM authentication</h2>
+    <p>
+      RDS does not accept an OIDC token, but it does accept an IAM-signed one. The pod keeps no database password:
+      it uses the same Pod Identity credentials as in Part 2 to sign a short-lived login token, and PostgreSQL
+      accepts that token as the password.
+    </p>
+    <ol class="flow">
+      <li><b>The pod already has AWS credentials</b> from Part 2. The role also carries a second statement:
+        <code>rds-db:connect</code> on one database user, <code id="db-user">app_iam</code>, of one instance.</li>
+      <li><b>The app signs a token locally.</b> <code>generate_db_auth_token</code> builds a SigV4-presigned URL for
+        action <code>connect</code>. No AWS call happens; the signature proves the pod holds the role's credentials.</li>
+      <li><b>The app opens a TLS connection</b> to PostgreSQL, verifies the certificate against the RDS CA bundle, and
+        sends the token as the password. IAM authentication requires TLS.</li>
+      <li><b>RDS validates the token</b> and asks IAM whether this role may <code>rds-db:connect</code> as that user.
+        The token is valid for 15 minutes, and only matters at login: the session continues after it expires.</li>
+      <li><b>The database user has no password.</b> It is a member of the <code>rds_iam</code> role, so only tokens work.
+        There is no password to leak, rotate or put in a Kubernetes Secret.</li>
+      <li><b>Setup was done by a separate identity.</b> A one-shot Job, with its own role that may read the RDS-managed
+        admin secret, created the users and the table. The app cannot read that secret.</li>
+    </ol>
+
+    <h3>Try it</h3>
+    <div id="db-note"></div>
+    <div class="toolbar"><button id="run-all-db" class="primary" hidden>Run all database calls, in order</button></div>
+    <div id="db-cards" class="cards"></div>
+  </section>
+
+  <section>
     <h2>Why this matters</h2>
     <ul>
-      <li>Nothing to leak: no key in GitHub secrets, in the image or in a Kubernetes Secret.</li>
+      <li>Nothing to leak: no key in GitHub secrets, in the image or in a Kubernetes Secret, and no database password.</li>
       <li>Nothing to rotate: each credential expires on its own, in minutes to hours.</li>
       <li>Narrow by construction: the CI role trusts one repo and branch, the pod role reaches one bucket.</li>
       <li>Auditable: every call in CloudTrail names the role and the session (the repo run or the pod).</li>

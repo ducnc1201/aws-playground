@@ -1,0 +1,53 @@
+# One-shot Job that prepares the demo database (phase 7). Applied by deploy-app.yml only when the RDS demo exists.
+# DB_HOST_PLACEHOLDER, DB_SECRET_ARN_PLACEHOLDER and IMAGE_PLACEHOLDER are replaced by the workflow.
+#
+# It runs as ServiceAccount db-init, the only identity allowed to read the database admin secret
+# (Pod Identity association in eks/rds.tf). It connects as the admin, creates the two IAM-enabled
+# database users and the demo table, and exits. The app itself never sees the admin password.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-init
+  namespace: demo
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: db-init
+  namespace: demo
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      serviceAccountName: db-init
+      restartPolicy: Never
+      containers:
+        - name: db-init
+          image: IMAGE_PLACEHOLDER
+          command: ["python", "main.py", "init-db"]
+          env:
+            - name: DB_HOST
+              value: "DB_HOST_PLACEHOLDER"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: demo
+            - name: DB_USER
+              value: app_iam
+            - name: DB_OTHER_USER
+              value: other_iam
+            - name: DB_SECRET_ARN
+              value: "DB_SECRET_ARN_PLACEHOLDER"
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop: ["ALL"]

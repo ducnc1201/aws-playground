@@ -81,3 +81,13 @@ variable "enable_pod_identity_demo" {
   type        = bool
   default     = false
 }
+
+variable "enable_rds_demo" {
+  description = <<-EOT
+    Phase 7: create a db.t4g.micro RDS for PostgreSQL instance (Single-AZ, 20 GB) with IAM database
+    authentication, so the demo app can log in with a token instead of a password. Needs
+    enable_pod_identity_demo = true. Adds about 10 minutes to apply. Free only if the account's plan covers it.
+  EOT
+  type        = bool
+  default     = false
+}

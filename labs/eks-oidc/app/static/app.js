@@ -134,6 +134,37 @@ const CARDS = [
   },
 ];
 
+// Part 3: PostgreSQL on RDS with IAM database authentication (shown only when the deployment has a database).
+const DB_CARDS = [
+  {
+    id: "db-token", title: "7. Sign a login token", button: "Sign a token (no AWS call)",
+    intro: "The app turns its role's credentials into a 15 minute token. Nothing is sent anywhere yet.",
+    allowed: (d) => `Signed locally for database user ${d.database_user}, valid ${d.valid_seconds} seconds, ${d.token_length_chars} characters long. This string will be the password. Its signature and session token are hidden here; treat a token like a password for 15 minutes.`,
+    errorHint: "If this says NoCredentialsError, the pod has no Pod Identity association. If it names a Region, check the DB_HOST endpoint.",
+  },
+  {
+    id: "db-query", title: "8. Log in with the token", button: "Connect to PostgreSQL",
+    intro: "TLS connection, certificate verified, token used as the password.",
+    allowed: (d) => `PostgreSQL accepted the token for ${d.connected_as}. TLS is ${d.tls ? "on" : "OFF (unexpected)"}, and ${d.connected_as} ${d.member_of_rds_iam ? "is" : "is NOT"} a member of rds_iam, so it has no usable password: only a token gets in.`,
+    errorHint: "A timeout means the network path is blocked (security group). A TLS error means the RDS CA bundle is missing from the image. 28P01 or 28000 is a refused login.",
+  },
+  {
+    id: "db-write", title: "9. Write and read a row", button: "INSERT, then SELECT",
+    intro: "The same login, then ordinary SQL. Click it from different pods (reload a few times) to see who wrote what.",
+    allowed: (d) => `Row ${d.inserted_id} written by ${d.by_pod}; the table now has ${d.total_rows} row(s). Database privileges (SELECT, INSERT on one table) are a second, separate layer on top of IAM's right to log in.`,
+  },
+  {
+    id: "db-other-user", title: "10. Log in as a different database user", button: "Try other_iam",
+    intro: "Signing a token works for any user name. Whether it is accepted is decided by IAM, at login.",
+    denied: "Refused, as designed. The token was signed fine, but when RDS asked IAM whether this role may rds-db:connect as other_iam, the policy only lists app_iam. Same role, same database, different user: IAM scopes the login to one database user.",
+  },
+  {
+    id: "db-password", title: "11. Try a password", button: "Try a guessed password",
+    intro: "A stolen or guessed password should be worthless here.",
+    denied: "Refused, as designed. app_iam is a member of rds_iam, so PostgreSQL only accepts IAM tokens for it. There is no password to guess, steal or find in a config file.",
+  },
+];
+
 function buildCard(spec) {
   const result = h("div", { class: "result" });
   const input = spec.input ? h("input", { type: "text", value: spec.input, "aria-label": "object key", maxlength: "200" }) : null;
@@ -170,24 +201,52 @@ function renderResult(spec, box, r) {
   let what = "";
   if (r.outcome === "allowed" && spec.allowed) what = spec.allowed(r.data);
   else if (r.outcome === "denied") what = spec.denied || "Refused by IAM.";
-  else if (r.outcome === "error") what = "If this says NoCredentialsError, the pod has no Pod Identity association (enable the demo and re-apply). If NoSuchKey, that object does not exist.";
+  else if (r.outcome === "error") what = spec.errorHint || "If this says NoCredentialsError, the pod has no Pod Identity association (enable the demo and re-apply). If NoSuchKey, that object does not exist.";
   box.replaceChildren(head, body, what ? h("p", { class: "what" }, h("b", { text: "What happened: " }), what) : null);
 }
 
-async function main() {
-  const cards = CARDS.map(buildCard);
-  document.getElementById("cards").replaceChildren(...cards.map((c) => c.node));
-  const all = document.getElementById("run-all");
+function wireRunAll(buttonId, cards) {
+  const all = document.getElementById(buttonId);
   all.addEventListener("click", async () => {
     all.disabled = true;
     for (const c of cards) await c.run();
     all.disabled = false;
   });
+}
+
+function renderDatabase(info) {
+  const db = info.database || {};
+  const note = document.getElementById("db-note");
+  const box = document.getElementById("db-cards");
+  if (db.app_user) document.getElementById("db-user").textContent = db.app_user;
+  if (!db.configured) {
+    note.replaceChildren(h("p", { class: "notice", text:
+      "This deployment has no database. Set the repo variable ENABLE_RDS_DEMO=true (it also needs ENABLE_POD_IDENTITY_DEMO=true), " +
+      "run terraform-apply (about 10 extra minutes), then deploy-app. The calls below would answer \"DB_HOST not set\" until then." }));
+    box.replaceChildren(h("p", { class: "muted", text: "Database calls are hidden because there is no database to call." }));
+    return;
+  }
+  note.replaceChildren(
+    h("p", { class: "muted" }, "PostgreSQL on RDS: ", h("code", { text: `${db.host}:${db.port}` }), ", database ",
+      h("code", { text: db.name }), ". Each button is a real connection as this pod. Green means it worked, red means the database or IAM refused it."),
+  );
+  const cards = DB_CARDS.map(buildCard);
+  box.replaceChildren(...cards.map((c) => c.node));
+  const btn = document.getElementById("run-all-db");
+  btn.hidden = false;
+  wireRunAll("run-all-db", cards);
+}
+
+async function main() {
+  const cards = CARDS.map(buildCard);
+  document.getElementById("cards").replaceChildren(...cards.map((c) => c.node));
+  wireRunAll("run-all", cards);
   try {
     const info = await (await fetch("/api/info")).json();
     renderChips(info);
     renderReceipt(info);
     renderCreds(info);
+    renderDatabase(info);
   } catch (err) {
     document.getElementById("receipt").replaceChildren(h("p", { class: "notice", text: "Could not load /api/info: " + err }));
   }

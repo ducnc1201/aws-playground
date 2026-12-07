@@ -73,7 +73,8 @@ terraform output github_variables
   If `kubectl` later fails to authenticate, retry without the `aws-reserved/sso.amazonaws.com/` path
   (EKS docs allow a path in access entries, but that is unverified here). Recreating the Identity Center
   assignment changes the role name suffix.
-  Optional: `ENABLE_POD_IDENTITY_DEMO` = `true`.
+  Optional: `ENABLE_POD_IDENTITY_DEMO` = `true`, and on top of it `ENABLE_RDS_DEMO` = `true` (a database, see
+  section 3: it adds about 10 minutes and may cost money).
 - Environments: `lab` (required reviewer = you) and `lab-destroy` (no reviewer, deployment branches: `main` only).
 - No AWS secrets are needed anywhere. That is the point of OIDC.
 
@@ -84,9 +85,10 @@ aws eks update-kubeconfig --region us-east-1 --name aws-playground-lab
 kubectl -n demo port-forward svc/hello 8080:80
 ```
 Open http://localhost:8080 for the demo page. It explains, step by step, how the code got here
-(GitHub OIDC to AWS) and how the pod calls AWS (Pod Identity), and has buttons that make real AWS calls as the
-pod: who am I, list and read the demo bucket (allowed), and three calls IAM refuses (list all buckets, write,
-read the state bucket). "Run all, in order" runs them in sequence.
+(GitHub OIDC to AWS), how the pod calls AWS (Pod Identity) and, optionally, how it logs in to a database
+(RDS IAM authentication), and has buttons that make real calls as the pod: who am I, list and read the demo
+bucket (allowed), and three calls IAM refuses (list all buckets, write, read the state bucket). "Run all, in
+order" runs them in sequence.
 
 - The **deploy receipt** shows the decoded claims of a GitHub OIDC token (`sub`, `aud`, `iss`, repo, ref, sha,
   run id), fetched and decoded by the deploy-app workflow and stored as the `deploy-info` ConfigMap. The token
@@ -96,6 +98,44 @@ read the state bucket). "Run all, in order" runs them in sequence.
   `NoCredentialsError` or `NoSuchBucket`, which is a lesson too.
 - If the receipt is empty, the pod was not deployed by the workflow or the ConfigMap step failed (that step is
   allowed to fail without failing the deploy; check the run log).
+
+### Optional: a database with no password (RDS IAM authentication)
+**Can OIDC work between EKS and RDS?** Not directly: RDS does not accept an OIDC token. What works is IAM
+database authentication, and the pod reaches it through the same identity chain as everything else here:
+the pod gets role credentials (Pod Identity), uses them to sign a 15 minute login token
+(`generate_db_auth_token`, a purely local SigV4 signature), and PostgreSQL accepts the token as the password
+over TLS. RDS asks IAM whether that role may `rds-db:connect` as that database user. (IRSA, the older
+mechanism, is the one that uses the cluster's OIDC provider. Pod Identity replaces it and works the same way
+for RDS.)
+
+Turn it on: set the repo variable `ENABLE_RDS_DEMO=true` (needs `ENABLE_POD_IDENTITY_DEMO=true`), **re-apply
+`bootstrap/`** once (the CI roles gain RDS, Secrets Manager and KMS permissions), then run `terraform-apply`
+and `deploy-app`. The demo page gets a "Part 3" with five calls:
+
+| Call | Expected | What it shows |
+|---|---|---|
+| Sign a login token | allowed | The token is local, 15 minutes, and its signature is never displayed |
+| Log in with the token | allowed | TLS verified against the RDS CA bundle; the user has no password (`rds_iam`) |
+| Write and read a row | allowed | Ordinary SQL; table privileges are a separate layer from the right to log in |
+| Log in as `other_iam` | denied | Same role, same database, but the policy lists only `app_iam` |
+| Log in with a guessed password | denied | An `rds_iam` user has no password to guess |
+
+How it is wired (all in `eks/rds.tf`): a `db.t4g.micro` PostgreSQL 16 instance, Single-AZ, 20 GB gp2, in the
+cluster VPC, not public, reachable only from the cluster security group, no backups, no final snapshot. RDS
+creates the admin password itself in Secrets Manager (`manage_master_user_password`), so it is never in
+Terraform state or in the repo, and it is deleted with the instance. The app's role (`s3-reader`) gets only
+`rds-db:connect` for `app_iam`. A separate one-shot Job, ServiceAccount `db-init` with its own role, is the only
+identity that can read the admin secret; it creates `app_iam` and `other_iam` (no passwords, `GRANT rds_iam`) and
+the `visits` table. `deploy-app` finds the instance by name, passes its endpoint to the pods and runs that Job.
+No database password exists anywhere you can read it.
+
+Cost: `db.t4g.micro` Single-AZ with 20 GB of gp2 is exactly what the AWS Free plan and the legacy 12-month Free
+Tier cover, but I could not confirm this account is on either: the Free Tier API returned no plan data for it
+(a member account created through Organizations may be on the paid plan). Without the free allowance it is about
+$0.016/hour plus roughly $2.30/month for storage while it exists. It lives in the ephemeral `eks/` stack, so the
+normal `destroy` removes it; check the RDS console for any instance left over. Status: written and checked
+offline (terraform validate, unit tests with faked boto3 and pg8000, manifest and workflow checks); not yet run
+against real AWS.
 
 Plain endpoints for curl: `/healthz`, `/s3` (list keys), `/s3/hello.txt` (object content, first 1 MiB; 404 if
 the key is missing, 403 if denied), and `/` returns JSON `{pod, version}` unless the client asks for HTML.
@@ -114,6 +154,7 @@ aws eks list-clusters --query clusters --output text
 aws ec2 describe-instances --filters Name=instance-state-name,Values=pending,running,stopping,stopped \
   --query 'Reservations[].Instances[].InstanceId' --output text
 aws ec2 describe-nat-gateways --filter Name=state,Values=pending,available --query 'NatGateways[].NatGatewayId' --output text
+aws rds describe-db-instances --query 'DBInstances[].DBInstanceIdentifier' --output text   # the optional demo database
 ```
 Empty output means nothing is billing. `bootstrap/` (about $0.10/month) can stay.
 
@@ -236,6 +277,10 @@ Problems hit while building this lab, and what to do about each.
 **Not exercised yet**
 - The PR plan workflow (`terraform-pr.yml`) has not been run on a real pull request.
 - The `lab` environment still needs the required-reviewer rule set in GitHub (the README says it should have one).
+- The RDS IAM-authentication demo (`enable_rds_demo`) has never been applied. Things most likely to need a fix on
+  the first real run: IAM permissions of the apply role (RDS, `rds!` secrets, KMS via service), the RDS
+  service-linked role (it did not exist in this account yet), the `rds_iam` grants in `db-init`, and
+  `pg8000` TLS against the RDS CA bundle. The unit tests fake all of these.
 
 ## Recovering lost Terraform state
 

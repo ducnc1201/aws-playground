@@ -18,3 +18,15 @@ output "update_kubeconfig" {
 output "pod_identity_demo_bucket" {
   value = var.enable_pod_identity_demo ? aws_s3_bucket.demo[0].bucket : null
 }
+
+output "rds_demo" {
+  description = "Endpoint and users of the demo database (null when disabled). Contains no secret."
+  value = var.enable_rds_demo ? {
+    identifier = aws_db_instance.demo[0].identifier
+    endpoint   = aws_db_instance.demo[0].address
+    port       = aws_db_instance.demo[0].port
+    database   = local.db_name
+    app_user   = local.db_app_user
+    other_user = local.db_other_user
+  } : null
+}

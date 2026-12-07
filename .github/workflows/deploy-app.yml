@@ -98,9 +98,40 @@ jobs:
             --dry-run=client -o yaml | kubectl apply -f -
           rm -f info.json
 
+      # Phase 7 (optional): is the demo database up? Only the endpoint and the ARN of the admin secret are read;
+      # the secret VALUE is never fetched here. Without a database both stay empty and the page says so.
+      - name: find the demo database (if enable_rds_demo created one)
+        run: |
+          DB_HOST="" DB_SECRET_ARN=""
+          if OUT=$(aws rds describe-db-instances --db-instance-identifier aws-playground-lab-demo \
+                   --query 'DBInstances[0].[DBInstanceStatus,Endpoint.Address,MasterUserSecret.SecretArn]' --output text 2>/dev/null); then
+            read -r STATUS HOST SECRET <<< "$OUT"
+            if [ "$STATUS" = "available" ]; then
+              DB_HOST="$HOST"; DB_SECRET_ARN="$SECRET"
+            else
+              echo "::warning::database aws-playground-lab-demo exists but is '$STATUS', not available; skipping it"
+            fi
+          fi
+          echo "database host: ${DB_HOST:-none}"
+          echo "DB_HOST=${DB_HOST}" >> "$GITHUB_ENV"
+          echo "DB_SECRET_ARN=${DB_SECRET_ARN}" >> "$GITHUB_ENV"
+
       - name: deploy
         run: |
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-          sed -i "s|IMAGE_PLACEHOLDER|${{ needs.build-push.outputs.image }}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|; s|S3_BUCKET_PLACEHOLDER|aws-playground-lab-podid-${ACCOUNT_ID}|" labs/eks-oidc/k8s/app.yaml
+          IMAGE="${{ needs.build-push.outputs.image }}"
+          if [ -n "$DB_HOST" ]; then
+            # A Job's pod template cannot be changed in place, so replace it. It creates the IAM-enabled
+            # database users and the demo table (idempotent) before the app starts using them.
+            kubectl -n demo delete job db-init --ignore-not-found
+            sed -i "s|IMAGE_PLACEHOLDER|${IMAGE}|; s|DB_HOST_PLACEHOLDER|${DB_HOST}|; s|DB_SECRET_ARN_PLACEHOLDER|${DB_SECRET_ARN}|" labs/eks-oidc/k8s/db-init.yaml
+            kubectl apply -f labs/eks-oidc/k8s/db-init.yaml
+            if ! kubectl -n demo wait --for=condition=complete job/db-init --timeout=240s; then
+              kubectl -n demo logs job/db-init --tail=40 || true
+              exit 1
+            fi
+            kubectl -n demo logs job/db-init --tail=20
+          fi
+          sed -i "s|IMAGE_PLACEHOLDER|${IMAGE}|; s|VERSION_PLACEHOLDER|${GITHUB_SHA::7}|; s|S3_BUCKET_PLACEHOLDER|aws-playground-lab-podid-${ACCOUNT_ID}|; s|DB_HOST_PLACEHOLDER|${DB_HOST}|" labs/eks-oidc/k8s/app.yaml
           kubectl apply -f labs/eks-oidc/k8s/app.yaml
           kubectl -n demo rollout status deployment/hello --timeout=180s

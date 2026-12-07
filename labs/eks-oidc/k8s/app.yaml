@@ -34,6 +34,19 @@ spec:
             # Only used by /s3 and /s3/<key>; harmless if the demo is disabled.
             - name: S3_BUCKET
               value: S3_BUCKET_PLACEHOLDER
+            # Demo database (phase 7). DB_HOST is filled in by the deploy workflow when the RDS demo exists,
+            # and is empty otherwise (the database cards then say so). The names match eks/rds.tf.
+            # There is deliberately no DB password anywhere: the app signs a login token with its IAM role.
+            - name: DB_HOST
+              value: "DB_HOST_PLACEHOLDER"
+            - name: DB_PORT
+              value: "5432"
+            - name: DB_NAME
+              value: demo
+            - name: DB_USER
+              value: app_iam
+            - name: DB_OTHER_USER
+              value: other_iam
             # Shown on the demo page (downward API: the pod learns facts about itself, no API access needed).
             - name: POD_NAMESPACE
               valueFrom: { fieldRef: { fieldPath: metadata.namespace } }

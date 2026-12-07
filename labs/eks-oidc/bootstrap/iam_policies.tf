@@ -71,6 +71,45 @@ data "aws_iam_policy_document" "apply" {
     ]
   }
 
+  # Phase 7 (enable_rds_demo): the demo RDS instance. rds:* on "*" is broader than the rest of this policy
+  # on purpose: CreateDBInstance is also authorized against the default parameter and option groups
+  # (arn:...:pg:default.postgres16), which a name prefix cannot express. The region guardrail below still applies.
+  statement {
+    sid       = "DemoDatabase"
+    actions   = ["rds:*"]
+    resources = ["*"]
+  }
+
+  # With ManageMasterUserPassword, RDS creates the admin secret using the CALLER's permissions
+  # (docs: kms:DescribeKey, secretsmanager:CreateSecret, secretsmanager:TagResource). Limited to the
+  # "rds!" secrets that RDS names. Deleting the instance deletes the secret.
+  statement {
+    sid = "RdsManagedSecret"
+    actions = [
+      "secretsmanager:CreateSecret", "secretsmanager:TagResource",
+      "secretsmanager:DescribeSecret", "secretsmanager:DeleteSecret",
+      "secretsmanager:GetResourcePolicy",
+    ]
+    resources = ["arn:aws:secretsmanager:${var.region}:${local.account_id}:secret:rds!*"]
+  }
+
+  # Storage and secret encryption use the AWS-managed keys (aws/rds, aws/secretsmanager),
+  # only when the request comes through those services.
+  statement {
+    sid       = "ManagedKeysViaRdsAndSecrets"
+    actions   = ["kms:DescribeKey", "kms:CreateGrant", "kms:Decrypt", "kms:GenerateDataKey*"]
+    resources = ["*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values = [
+        "rds.${var.region}.amazonaws.com",
+        "secretsmanager.${var.region}.amazonaws.com",
+      ]
+    }
+  }
+
   # IAM: only roles/policies whose names start with <project>-eks-
   statement {
     sid = "ManageEksRoles"
@@ -149,6 +188,7 @@ data "aws_iam_policy_document" "apply" {
         "eks-nodegroup.amazonaws.com",
         "autoscaling.amazonaws.com",
         "spot.amazonaws.com",
+        "rds.amazonaws.com",
       ]
     }
   }
@@ -204,6 +244,13 @@ data "aws_iam_policy_document" "deploy" {
     sid       = "DescribeCluster"
     actions   = ["eks:DescribeCluster"]
     resources = [local.cluster_arn]
+  }
+
+  # deploy-app.yml looks up the demo database (endpoint, admin secret ARN) when enable_rds_demo is on.
+  statement {
+    sid       = "DescribeDemoDatabase"
+    actions   = ["rds:DescribeDBInstances"]
+    resources = ["arn:aws:rds:${var.region}:${local.account_id}:db:${var.project}-lab-demo"]
   }
 }
 
