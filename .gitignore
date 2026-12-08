@@ -7,6 +7,10 @@ tfplan
 plan.txt
 terraform.tfvars
 *.auto.tfvars
+*.auto.tfvars.json
+
+# terraform-drift lab: the learner's working copy and its state
+labs/terraform-drift/work/
 backend.hcl
 **/bootstrap/backend.tf
 crash.log

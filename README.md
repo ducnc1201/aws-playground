@@ -8,6 +8,8 @@ plan, Terraform stacks and code.
 | Lab | What it is | Cost |
 |---|---|---|
 | [labs/eks-oidc](labs/eks-oidc/README.md) | EKS + Terraform + GitHub Actions with keyless OIDC auth, plus a demo app that calls AWS through Pod Identity | about $0.10/mo permanent, about $0.14/hr while the cluster is up |
+| [labs/iam-policy-eval](labs/iam-policy-eval/README.md) | IAM policy evaluation (explicit deny, SCPs, resource and identity policies, boundaries) and role trust policies, as predict-then-run scenarios with real AWS calls. For interview prep | $0 (IAM roles and empty S3 buckets) |
+| [labs/terraform-drift](labs/terraform-drift/README.md) | Bring hand-made AWS resources under Terraform (import blocks, generated config), reconcile drift, refactor with moved/removed blocks and zero replacements. Graded by a checker | $0 (VPC, subnets, security group, empty bucket, IAM role) |
 
 ## Repo layout
 
