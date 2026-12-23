@@ -1,0 +1,28 @@
+# Optional: upgrade Rancher itself, which unlocks newer Kubernetes versions.
+- name: Upgrade Rancher
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the installed Rancher release
+      ansible.builtin.command: /usr/local/bin/helm list --namespace cattle-system --filter ^rancher$ --output json
+      environment:
+        KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+      register: release
+      changed_when: false
+      failed_when: release.rc != 0 or (release.stdout | from_json | length) == 0
+
+    - name: Snapshot, then upgrade
+      when: (release.stdout | from_json | first).chart != 'rancher-' ~ rancher_next
+      block:
+        - name: Take an etcd snapshot of the management cluster (it holds all of Rancher's data)
+          ansible.builtin.command: "/usr/local/bin/rke2 etcd-snapshot save --name before-rancher-{{ rancher_next | replace('.', '-') }}"
+          changed_when: true
+
+        - name: Upgrade the Rancher chart
+          ansible.builtin.include_tasks: tasks/rancher.yml
+          vars:
+            chart_version: "{{ rancher_next }}"
+
+    - name: Wait for the downstream cluster
+      ansible.builtin.include_tasks: tasks/wait-cluster.yml

@@ -1,0 +1,90 @@
+# Step 1: an RKE2 cluster on the management node, then Rancher on top of it with Helm.
+# Safe to run again: it installs what is missing and never changes the version of something already installed.
+- name: Install Rancher
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Wait for the first boot to finish (it sets the host name, which becomes the node name)
+      ansible.builtin.command: cloud-init status --wait
+      register: boot
+      changed_when: false
+      failed_when: boot.rc == 1 # 2 means "done, with warnings"
+
+    - name: Create the RKE2 config directory
+      ansible.builtin.file:
+        path: /etc/rancher/rke2
+        state: directory
+        mode: "0755"
+
+    # RKE2 changes its default from ingress-nginx to Traefik in 1.36, the version this lab upgrades to, and drops
+    # ingress-nginx in 1.37 (the project was retired in March 2026). Naming Traefik here keeps that change out of
+    # the upgrade.
+    - name: Write the RKE2 config
+      ansible.builtin.copy:
+        dest: /etc/rancher/rke2/config.yaml
+        content: |
+          ingress-controller: traefik
+        mode: "0600"
+
+    - name: Look for an existing RKE2
+      ansible.builtin.command: /usr/local/bin/rke2 --version
+      register: existing_rke2
+      changed_when: false
+      failed_when: false
+
+    - name: Install RKE2 (an existing one keeps its version)
+      ansible.builtin.include_tasks: tasks/rke2.yml
+      vars:
+        rke2_version: "{{ existing_rke2.stdout | default('') | regex_search('v[0-9.]+\\+rke2r[0-9]+') | default(k8s_start, true) }}"
+
+    - name: Download the Helm installer
+      ansible.builtin.get_url:
+        url: https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3
+        dest: /usr/local/sbin/get-helm-3
+        mode: "0755"
+
+    - name: Install Helm
+      ansible.builtin.command:
+        cmd: /usr/local/sbin/get-helm-3
+        creates: /usr/local/bin/helm
+
+    - name: List the installed Helm releases
+      ansible.builtin.command: /usr/local/bin/helm list --all-namespaces --output json
+      environment: &helm_env
+        KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+      register: releases
+      changed_when: false
+
+    - name: Install cert-manager (issues Rancher's own TLS certificate)
+      ansible.builtin.command: >-
+        /usr/local/bin/helm upgrade --install cert-manager oci://quay.io/jetstack/charts/cert-manager
+        --version {{ cert_manager_version }} --namespace cert-manager --create-namespace
+        --set crds.enabled=true --wait --timeout 5m
+      environment: *helm_env
+      changed_when: true
+      when: "'cert-manager' not in (releases.stdout | from_json | map(attribute='name'))"
+
+    - name: Install Rancher
+      ansible.builtin.include_tasks: tasks/rancher.yml
+      vars:
+        chart_version: "{{ rancher_version }}"
+      when: "'rancher' not in (releases.stdout | from_json | map(attribute='name'))"
+
+    # The first-login page normally asks you to confirm this. Agents use it to find Rancher.
+    - name: Set Rancher's server URL
+      ansible.builtin.command: >-
+        {{ kubectl }} patch settings.management.cattle.io server-url --type=merge
+        --patch={{ {'value': rancher_url} | to_json | quote }}
+      register: server_url
+      changed_when: "'no change' not in server_url.stdout"
+
+    - name: What next
+      ansible.builtin.debug:
+        msg:
+          - "Run bash scripts/proxy.sh and open {{ rancher_url }} as it tells you."
+          - "User: admin. First-login password: bash scripts/password.sh"

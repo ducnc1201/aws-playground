@@ -1,0 +1,17 @@
+- name: Wait until Rancher answers on its URL
+  ansible.builtin.uri:
+    url: "{{ rancher_url }}/ping"
+    validate_certs: false # self-signed in this lab
+    timeout: 5
+  register: ping
+  until: ping.status == 200
+  retries: 100
+  delay: 5
+
+- name: Wait for the Rancher webhook (it checks every change to Rancher's objects)
+  ansible.builtin.command: "{{ kubectl }} -n cattle-system rollout status deploy/rancher-webhook --timeout=10s"
+  register: webhook
+  changed_when: false
+  until: webhook.rc == 0
+  retries: 40
+  delay: 5

@@ -1,0 +1,59 @@
+# Brings RKE2 on this node to rke2_version. Installing and upgrading are the same: run the installer, then
+# restart the service. The installer only replaces the files, so without the restart the old version keeps
+# running. The two checks are separate, so that a run that stopped in between can simply be repeated.
+- name: Read the installed version
+  ansible.builtin.command: /usr/local/bin/rke2 --version
+  register: rke2_installed
+  changed_when: false
+  failed_when: false # not installed yet
+
+- name: Read the running version
+  ansible.builtin.command: "{{ kubectl }} get nodes -o jsonpath={.items[0].status.nodeInfo.kubeletVersion}"
+  register: rke2_running
+  changed_when: false
+  failed_when: false
+
+- name: Download the RKE2 installer
+  ansible.builtin.get_url:
+    url: https://get.rke2.io
+    dest: /usr/local/sbin/install-rke2
+    mode: "0755"
+
+- name: "Run the RKE2 installer for {{ rke2_version }}"
+  ansible.builtin.command: /usr/local/sbin/install-rke2
+  environment:
+    INSTALL_RKE2_VERSION: "{{ rke2_version }}"
+  changed_when: true
+  when: "('rke2 version ' ~ rke2_version ~ ' ') not in (rke2_installed.stdout | default(''))"
+
+- name: Start the service on the new version (takes a few minutes)
+  ansible.builtin.systemd_service:
+    name: rke2-server
+    enabled: true
+    state: restarted
+    daemon_reload: true
+  when: rke2_running.stdout | default('') != rke2_version
+
+- name: "Wait until the node is Ready on {{ rke2_version }}"
+  ansible.builtin.command: "{{ kubectl }} get nodes --no-headers"
+  register: rke2_nodes
+  changed_when: false
+  until: >-
+    rke2_nodes.rc == 0
+    and rke2_nodes.stdout_lines | length > 0
+    and rke2_nodes.stdout_lines | map('split') | rejectattr(1, 'equalto', 'Ready') | list | length == 0
+    and rke2_nodes.stdout_lines | map('split') | rejectattr(4, 'equalto', rke2_version) | list | length == 0
+  retries: 60
+  delay: 5
+
+# RKE2 runs the control plane as static pods, which kubelet replaces a little after it has restarted itself.
+- name: Wait until the API server runs the new version too
+  ansible.builtin.command: "{{ kubectl }} version -o json"
+  register: api_server
+  changed_when: false
+  failed_when: false
+  until: >-
+    api_server.rc == 0
+    and (api_server.stdout | from_json).serverVersion.gitVersion.split('+')[0] == rke2_version.split('+')[0]
+  retries: 60
+  delay: 5

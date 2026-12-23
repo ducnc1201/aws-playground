@@ -1,0 +1,31 @@
+# The downstream cluster, as Rancher stores it. Creating it in the UI (Cluster Management > Create > Custom)
+# produces the same object. The version comes from group_vars/all.yml.
+apiVersion: provisioning.cattle.io/v1
+kind: Cluster
+metadata:
+  name: demo
+  namespace: fleet-default
+spec:
+  # "+rke2r1" makes this an RKE2 cluster, "+k3s1" would make it K3s. Changing this field IS the upgrade.
+  kubernetesVersion: {{ k8s_start }}
+  rkeConfig:
+    # Written to RKE2's config on every node.
+    machineGlobalConfig:
+      cni: canal
+      ingress-controller: none # the demo app uses a NodePort, so this saves memory
+    etcd:
+      snapshotScheduleCron: "0 */5 * * *"
+      snapshotRetention: 5
+    upgradeStrategy:
+      # One node at a time. Draining is OFF by default in Rancher: without it, pods keep running through the
+      # node upgrade. It is on here so that you can watch pods move and see the PodDisruptionBudget work.
+      controlPlaneConcurrency: "1"
+      controlPlaneDrainOptions: &drain
+        enabled: true
+        deleteEmptyDirData: true
+        ignoreDaemonSets: true
+        force: false
+        gracePeriod: -1
+        timeout: 180
+      workerConcurrency: "1"
+      workerDrainOptions: *drain

@@ -1,0 +1,15 @@
+# Installs or upgrades the Rancher chart to chart_version, then waits until Rancher really answers.
+# No bootstrapPassword is set: the chart generates a random one and keeps it in a Kubernetes secret.
+- name: "Install or upgrade Rancher to {{ chart_version }}"
+  ansible.builtin.command: >-
+    /usr/local/bin/helm upgrade --install rancher rancher
+    --repo https://releases.rancher.com/server-charts/stable --version {{ chart_version }}
+    --namespace cattle-system --create-namespace
+    --set hostname={{ rancher_hostname }} --set replicas=1
+    --set ingress.ingressClassName=traefik --wait --timeout 15m
+  environment:
+    KUBECONFIG: /etc/rancher/rke2/rke2.yaml
+  changed_when: true
+
+- name: Wait until Rancher answers
+  ansible.builtin.include_tasks: wait-rancher.yml

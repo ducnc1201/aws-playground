@@ -1,0 +1,8 @@
+- name: Wait until Rancher reports the downstream cluster Ready
+  ansible.builtin.command: >-
+    {{ kubectl }} -n fleet-default wait clusters.provisioning.cattle.io/demo --for=condition=Ready --timeout=30s
+  register: cluster_ready
+  changed_when: false
+  until: cluster_ready.rc == 0
+  retries: 40
+  delay: 2

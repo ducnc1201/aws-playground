@@ -1,0 +1,13 @@
+# Stops an upgrade that Kubernetes does not support. Needs version_from and version_to.
+- name: Check that this is a supported step
+  ansible.builtin.assert:
+    that:
+      - version_to is version(version_from, '>=')
+      - minor_to | int - minor_from | int <= 1
+    success_msg: "{{ version_from }} to {{ version_to }} is fine"
+    fail_msg: >-
+      {{ version_from }} to {{ version_to }} is not a supported upgrade. Go up one minor version at a time, and
+      never down (to go back, restore an etcd snapshot).
+  vars:
+    minor_from: "{{ version_from | regex_replace('^v1\\.(\\d+)\\..*$', '\\1') }}"
+    minor_to: "{{ version_to | regex_replace('^v1\\.(\\d+)\\..*$', '\\1') }}"

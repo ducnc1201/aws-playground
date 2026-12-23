@@ -1,0 +1,3 @@
+# Written by terraform apply, describe the running nodes.
+ansible/inventory.yml
+ssh_config

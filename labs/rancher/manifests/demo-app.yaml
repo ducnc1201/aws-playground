@@ -1,0 +1,60 @@
+# A tiny web app (it answers with its pod name) set up to survive a node drain:
+#   2 replicas on different nodes, a PodDisruptionBudget, a readiness probe, and a short sleep before stopping
+#   so that every node has removed the pod from its load balancing first.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo
+  namespace: default
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: demo }
+  template:
+    metadata:
+      labels: { app: demo }
+    spec:
+      terminationGracePeriodSeconds: 30
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway # with DoNotSchedule the drained pod could not start elsewhere
+          labelSelector:
+            matchLabels: { app: demo }
+      containers:
+        - name: web
+          image: registry.k8s.io/e2e-test-images/agnhost:2.53
+          args: ["serve-hostname", "--port=9376"]
+          ports: [{ containerPort: 9376 }]
+          readinessProbe:
+            httpGet: { path: /, port: 9376 }
+            periodSeconds: 2
+          lifecycle:
+            preStop:
+              sleep: { seconds: 10 }
+          resources:
+            requests: { cpu: 10m, memory: 16Mi }
+            limits: { memory: 64Mi }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: demo
+  namespace: default
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: demo }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo
+  namespace: default
+spec:
+  type: NodePort
+  selector: { app: demo }
+  ports:
+    - port: 80
+      targetPort: 9376
+      nodePort: 30080

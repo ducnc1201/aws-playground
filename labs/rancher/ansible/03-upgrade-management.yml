@@ -1,0 +1,29 @@
+# Step 3: upgrade Kubernetes under Rancher itself. Rancher does not do this for you here: you upgrade RKE2.
+- name: Upgrade the management cluster
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read the running version
+      ansible.builtin.command: "{{ kubectl }} get nodes -o jsonpath={.items[0].status.nodeInfo.kubeletVersion}"
+      register: running
+      changed_when: false
+
+    - name: Check the versions
+      ansible.builtin.include_tasks: tasks/check-upgrade.yml
+      vars:
+        version_from: "{{ running.stdout }}"
+        version_to: "{{ k8s_target }}"
+
+    - name: Take an etcd snapshot (this is the way back)
+      ansible.builtin.command: "/usr/local/bin/rke2 etcd-snapshot save --name before-{{ k8s_target | regex_replace('[^a-z0-9]', '-') }}"
+      changed_when: true
+      when: running.stdout != k8s_target
+
+    - name: Upgrade RKE2
+      ansible.builtin.include_tasks: tasks/rke2.yml
+      vars:
+        rke2_version: "{{ k8s_target }}"
+
+    - name: Wait until Rancher answers
+      ansible.builtin.include_tasks: tasks/wait-rancher.yml

@@ -1,0 +1,140 @@
+# Step 2: ask Rancher for a cluster, then run Rancher's registration command on the two nodes.
+# Safe to run again: an existing cluster is left as it is, and registered nodes are skipped.
+- name: Create the cluster in Rancher
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Look for the cluster
+      ansible.builtin.command: "{{ kubectl }} -n fleet-default get clusters.provisioning.cattle.io demo --ignore-not-found -o name"
+      register: existing
+      changed_when: false
+
+    - name: "Create the cluster object with Kubernetes {{ k8s_start }}"
+      ansible.builtin.command:
+        cmd: "{{ kubectl }} apply -f -"
+        stdin: "{{ lookup('ansible.builtin.template', 'cluster.yaml.j2') }}"
+      changed_when: true
+      when: existing.stdout == ""
+
+    - name: Wait for the cluster's internal name
+      ansible.builtin.command: "{{ kubectl }} -n fleet-default get clusters.provisioning.cattle.io demo -o jsonpath={.status.clusterName}"
+      register: cluster_id
+      changed_when: false
+      until: cluster_id.stdout != ""
+      retries: 36
+      delay: 5
+
+    - name: Wait for the registration command
+      ansible.builtin.command: >-
+        {{ kubectl }} -n {{ cluster_id.stdout }} get clusterregistrationtokens.management.cattle.io default-token -o json
+      register: registration
+      changed_when: false
+      until: >-
+        registration.rc == 0
+        and (registration.stdout | from_json).status.tokenSecretName | default('') | length > 0
+        and (registration.stdout | from_json).status.insecureNodeCommand | default('') | length > 0
+      retries: 36
+      delay: 5
+
+    # Rancher keeps the join token in a secret, and the command holds the placeholder {token} instead.
+    # no_log: anyone who has this token can add a machine to the cluster.
+    - name: Read the join token
+      ansible.builtin.command: >-
+        {{ kubectl }} -n {{ cluster_id.stdout }} get secret
+        {{ (registration.stdout | from_json).status.tokenSecretName }} -o jsonpath={.data.token}
+      register: join_token
+      changed_when: false
+      failed_when: join_token.rc != 0 or join_token.stdout == ""
+      no_log: true
+
+    # The "insecure" variant only skips the check of the self-signed certificate for the first download. The
+    # agent then verifies Rancher with the CA checksum in the command.
+    - name: Put the token into the command
+      ansible.builtin.set_fact:
+        node_command: >-
+          {{ (registration.stdout | from_json).status.insecureNodeCommand
+             | replace('{token}', join_token.stdout | b64decode) }}
+      no_log: true
+
+- name: Register the nodes
+  hosts: downstream
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Wait for the first boot to finish
+      ansible.builtin.command: cloud-init status --wait
+      register: boot
+      changed_when: false
+      failed_when: boot.rc == 1
+
+    - name: Check whether the node is registered
+      ansible.builtin.command: systemctl is-active rancher-system-agent # noqa: command-instead-of-module
+      register: agent
+      changed_when: false
+      failed_when: false
+
+    - name: Register the node
+      when: agent.stdout != "active"
+      block:
+        # The installer retries for hours when something is wrong, so it gets 5 minutes. Its messages go to a
+        # file, because no_log hides them here.
+        - name: Run Rancher's registration command
+          ansible.builtin.shell: >-
+            timeout 300 bash -c {{ ('set -o pipefail; ' ~ command) | quote }} > /var/log/rancher-register.log 2>&1
+          vars:
+            command: >-
+              {{ hostvars['management'].node_command }}
+              --node-name {{ inventory_hostname }} {{ node_roles[inventory_hostname] }}
+          changed_when: true
+          no_log: true
+      rescue:
+        - name: Read the installer's last messages
+          ansible.builtin.shell: grep -E 'INFO|WARN|ERROR|FATA|curl:' /var/log/rancher-register.log | tail -n 5 # noqa: risky-shell-pipe
+          register: register_log
+          changed_when: false
+          failed_when: false
+
+        - name: Registration failed
+          ansible.builtin.fail:
+            msg: "{{ register_log.stdout_lines | default(['The installer did not start.'], true) }}"
+
+- name: Wait for Rancher to build the cluster
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for the cluster (usually 5 to 10 minutes)
+      ansible.builtin.include_tasks: tasks/wait-cluster.yml
+
+- name: Deploy the demo app
+  hosts: server
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait until both nodes are Ready
+      ansible.builtin.command: "{{ kubectl }} get nodes --no-headers"
+      register: nodes
+      changed_when: false
+      until: nodes.stdout_lines | map('split') | selectattr(1, 'equalto', 'Ready') | list | length == 2
+      retries: 60
+      delay: 5
+
+    - name: Apply the demo app
+      ansible.builtin.command:
+        cmd: "{{ kubectl }} apply -f -"
+        stdin: "{{ lookup('ansible.builtin.file', '../manifests/demo-app.yaml') }}"
+      register: app
+      changed_when: "'created' in app.stdout or 'configured' in app.stdout"
+
+    - name: Wait for the demo app
+      ansible.builtin.command: "{{ kubectl }} rollout status deploy/demo --timeout=180s"
+      changed_when: false
+
+    - name: Where to find it (in the browser that uses the proxy)
+      ansible.builtin.debug:
+        msg: "{{ groups['downstream'] | map('extract', hostvars, 'private_ip') | map('regex_replace', '^(.*)$', 'http://\\1:30080') | list }}"

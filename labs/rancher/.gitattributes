@@ -1,0 +1,6 @@
+# These run in Linux. A Windows checkout must not turn them into CRLF files.
+*.sh text eol=lf
+*.yml text eol=lf
+*.j2 text eol=lf
+*.yaml text eol=lf
+*.tf text eol=lf

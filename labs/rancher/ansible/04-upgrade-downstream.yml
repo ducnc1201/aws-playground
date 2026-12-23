@@ -1,0 +1,80 @@
+# Step 4: upgrade the downstream cluster through Rancher. The same as Edit Config > Kubernetes Version in the UI.
+- name: Ask Rancher for the upgrade
+  hosts: management
+  become: true
+  gather_facts: false
+  vars:
+    cluster: clusters.provisioning.cattle.io/demo
+  tasks:
+    - name: Read the cluster object
+      ansible.builtin.command: "{{ kubectl }} -n fleet-default get {{ cluster }} -o json"
+      register: before
+      changed_when: false
+
+    - name: Check the versions
+      ansible.builtin.include_tasks: tasks/check-upgrade.yml
+      vars:
+        version_from: "{{ (before.stdout | from_json).spec.kubernetesVersion }}"
+        version_to: "{{ k8s_target }}"
+
+    - name: Snapshot, then change the version
+      when: (before.stdout | from_json).spec.kubernetesVersion != k8s_target
+      block:
+        - name: List the etcd snapshots
+          ansible.builtin.command: "{{ kubectl }} -n fleet-default get etcdsnapshots.rke.cattle.io -o name"
+          register: old_snapshots
+          changed_when: false
+
+        # Rancher takes a snapshot whenever this number goes up.
+        - name: Ask Rancher for an etcd snapshot
+          ansible.builtin.command: "{{ kubectl }} -n fleet-default patch {{ cluster }} --type=merge --patch={{ patch | to_json | quote }}"
+          vars:
+            generation: "{{ (before.stdout | from_json).spec.rkeConfig.etcdSnapshotCreate.generation | default(0) }}"
+            patch: { spec: { rkeConfig: { etcdSnapshotCreate: { generation: "{{ generation | int + 1 }}" } } } }
+          changed_when: true
+
+        - name: Wait for the new snapshot
+          ansible.builtin.command: "{{ kubectl }} -n fleet-default get etcdsnapshots.rke.cattle.io -o name"
+          register: new_snapshots
+          changed_when: false
+          until: new_snapshots.stdout_lines | difference(old_snapshots.stdout_lines) | length > 0
+          retries: 60
+          delay: 5
+
+        - name: Wait for the cluster to settle
+          ansible.builtin.include_tasks: tasks/wait-cluster.yml
+
+        - name: "Set kubernetesVersion to {{ k8s_target }}"
+          ansible.builtin.command: "{{ kubectl }} -n fleet-default patch {{ cluster }} --type=merge --patch={{ patch | to_json | quote }}"
+          vars:
+            patch: { spec: { kubernetesVersion: "{{ k8s_target }}" } }
+          changed_when: true
+
+- name: Follow the upgrade
+  hosts: server
+  become: true
+  gather_facts: false
+  tasks:
+    # The API server restarts during its own upgrade, so failed calls are expected here.
+    - name: "Wait until both nodes (server first, then worker) run {{ k8s_target }}"
+      ansible.builtin.command: "{{ kubectl }} get nodes --no-headers"
+      register: nodes
+      changed_when: false
+      until: >-
+        nodes.rc == 0
+        and nodes.stdout_lines | map('split') | selectattr(1, 'equalto', 'Ready')
+            | selectattr(4, 'equalto', k8s_target) | list | length == 2
+      retries: 150
+      delay: 10
+
+    - name: Nodes after the upgrade
+      ansible.builtin.debug:
+        var: nodes.stdout_lines
+
+- name: Check the result in Rancher
+  hosts: management
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Wait for the cluster
+      ansible.builtin.include_tasks: tasks/wait-cluster.yml

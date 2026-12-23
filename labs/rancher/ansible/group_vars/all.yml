@@ -1,0 +1,18 @@
+# Every version the lab uses. Rancher only offers the Kubernetes versions it was released with, so these go
+# together. Check the SUSE support matrix before changing them. Override one with -e, for example:
+#   ansible-playbook ansible/04-upgrade-downstream.yml -e k8s_target=v1.37.2+rke2r1
+rancher_version: 2.15.3
+rancher_next: 2.16.0
+cert_manager_version: v1.22.0
+k8s_start: v1.35.9+rke2r1
+k8s_target: v1.36.5+rke2r1
+
+# Roles of the downstream nodes, as flags for Rancher's registration command.
+node_roles:
+  server: --etcd --controlplane --worker
+  worker: --worker
+
+ansible_ssh_pipelining: true
+# RKE2 brings its own kubectl, but does not put it on the PATH.
+kubectl: /var/lib/rancher/rke2/bin/kubectl --kubeconfig /etc/rancher/rke2/rke2.yaml
+rancher_url: "https://{{ rancher_hostname }}"
